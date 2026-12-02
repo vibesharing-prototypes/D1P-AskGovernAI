@@ -10,11 +10,12 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { Cite, RichBlock, Span } from "../data/hybrid-search.constants.js";
 import type { Source } from "../data/mockData.js";
 import { useCitationPreview, type PreviewContext } from "../context/CitationPreviewContext.js";
 import WebCitationPill from "./webSearch/WebCitationPill.js";
+import { SourceTooltip } from "./sources/SourceTooltip.js";
 
 // ─── Citation tooltip content ─────────────────────────────────────────────────
 
@@ -88,12 +89,29 @@ export function CiteBadge({ n, source, id, previewContext }: { n: number; source
   const BORDER       = color.action.secondary.outline.value;   // #282e37
   const TEXT         = color.action.secondary.onSecondary.value;// #282e37
 
+  // Web, Books and Resource Center sources get the source-type tooltip; the badge is then
+  // a keyboard-focusable button so the tooltip also opens on focus.
+  const hasTypeTooltip = source?.module === "Books" || source?.module === "Resource Center";
+  const open = source ? () => openCitation(source, id, source.targetPage, previewContext) : undefined;
+
   // Custom span instead of MUI Chip — Chip's internal styles override height/width sx values
   const chip = (
     <Box
       component="span"
-      onClick={source ? () => openCitation(source, id, source.targetPage, previewContext) : undefined}
+      onClick={open}
+      {...(hasTypeTooltip && {
+        role: "button",
+        tabIndex: 0,
+        "aria-label": `Citation ${n}: ${source?.title}`,
+        onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            open?.();
+          }
+        },
+      })}
       sx={{
+        "&:focus-visible": { outline: "none", boxShadow: `inset 0 0 0 1px ${BORDER}` },
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -124,6 +142,8 @@ export function CiteBadge({ n, source, id, previewContext }: { n: number; source
   );
 
   if (!source) return chip;
+
+  if (hasTypeTooltip) return <SourceTooltip source={source} onOpen={open}>{chip}</SourceTooltip>;
 
   return (
     <Tooltip

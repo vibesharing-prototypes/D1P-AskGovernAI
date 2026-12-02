@@ -36,6 +36,7 @@ import {
   WS_DEMO_DIRECTOR,
   WS_DEMO_THINKING_LABEL_MS,
   matchWsDemoStep,
+  matchWsIgnoreFollowUp,
   WS_WEB_OFFERS,
 } from "../data/demo-web-search.js";
 import {
@@ -45,6 +46,7 @@ import {
   WEB_SCENARIO_THREAD_TITLE,
   WEB_OFFER_REASONING,
   WEB_OFFER_CONTENT,
+  WEB_OFFER_CONTENT_NO_WEB,
   WEB_OFFER_SOURCES,
   WEB_ANSWER_REASONING,
   WEB_DIRECT_REASONING,
@@ -57,7 +59,18 @@ import { DEFAULT_SOURCE_PACK_IDS } from "../data/web-search-sources.js";
 
 export type SmartAssistAudience = "admin" | "director";
 
-const COMPOSER_PLACEHOLDER = "Ask anything about your board materials";
+const COMPOSER_PLACEHOLDER = "Ask anything about your books and resource center documents";
+
+/** Composer placeholder: names the search scope, and says so when web search is on. */
+export function composerPlaceholderFor(inBookScope: boolean, webOn: boolean): string {
+  if (inBookScope) return webOn ? "Ask anything about this book or search the web" : "Ask anything about this book";
+  return webOn ? "Ask anything about your books, resource center documents or search the web" : COMPOSER_PLACEHOLDER;
+}
+
+export type ProcessView = "atlas" | "compact" | "combined" | "asbuilt" | "steps" | "timeline";
+
+/** V1, V4, V5 and V6 put the offer reply and the web answer in their own messages; V2/V3 continue in place. */
+export const separateOfferFlow = (view: ProcessView) => view === "atlas" || view === "asbuilt" || view === "steps" || view === "timeline";
 
 // ─── Context shape ────────────────────────────────────────────────────────────
 
@@ -149,6 +162,12 @@ interface SmartAssistContextValue {
   /** Presenter notes panel (header notes button toggles it). Persists for the session. */
   demoNotesOpen: boolean;
   setDemoNotesOpen: (open: boolean) => void;
+  /** Prototype version: "atlas" = V1, reasoning plus a sibling tool call group,
+   *  exactly per the Atlas docs; "compact" = V2, the same blocks folded into one
+   *  summary line once the answer lands; "combined" = V3, every step nested
+   *  inside the reasoning block. */
+  processView: ProcessView;
+  setProcessView: (view: ProcessView) => void;
   /** Start over: fresh chat, share card back to pending. */
   restartDemo: () => void;
   /** Web-search demo only: clicking the empty composer previews the next
@@ -161,13 +180,20 @@ interface SmartAssistContextValue {
   // off (session-only in this prototype). The first time it's turned on, the
   // disclosure dialog sets the boundary of internet use.
   webSearchEnabled: boolean;
+  /** Admin's org-level "Enable web search" (Organization settings → AI). When
+   *  off, the Tools switch, globe chip and web offers are hidden, and any
+   *  user's web search is turned off. */
+  orgWebSearchEnabled: boolean;
+  setOrgWebSearchEnabled: (enabled: boolean) => void;
   /** Turn web search on; shows the disclosure dialog first if not yet accepted. */
-  turnOnWebSearch: (onEnabled?: () => void) => void;
+  turnOnWebSearch: (onEnabled?: () => void, opts?: { localOnly?: boolean }) => void;
   turnOffWebSearch: () => void;
   /** Accept or decline the in-answer offer to search the web. */
   respondToWebOffer: (messageId: string, accept: boolean) => void;
   /** Live reasoning while a scripted web search answer is generating. */
   reasoningPending: (ReasoningData & { active: number }) | null;
+  /** Offer message whose web answer is being generated (V2/V3 render it in place). */
+  continuingOfferId: string | null;
   /** Composer Stop: cancels a scripted answer that is still generating. */
   stopGenerating: () => void;
   /** Composer-attached banner nudging toward feedback, after enough web searches in this chat. */
@@ -224,6 +250,16 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     setDemoNotesOpenState(open);
     sessionStorage.setItem("agai-integration-usecases-demo-notes-open", open ? "1" : "0");
   };
+  const [processView, setProcessViewState] = useState<ProcessView>(() => {
+    try {
+      const v = sessionStorage.getItem("agai-process-view");
+      return v === "compact" || v === "combined" || v === "asbuilt" || v === "steps" || v === "timeline" ? v : "atlas";
+    } catch { return "atlas"; }
+  });
+  const setProcessView = (view: ProcessView) => {
+    setProcessViewState(view);
+    try { sessionStorage.setItem("agai-process-view", view); } catch { /* storage unavailable */ }
+  };
   const [demoShare, setDemoShare] = useState<"pending" | "shared" | "cancelled">("pending");
   const demoTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const clearDemoTimers = () => {
@@ -251,12 +287,20 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     }
   };
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  // On in this prototype so the demo flows work out of the box; an admin can
+  // turn it off in Organization settings.
+  const [orgWebSearchEnabled, setOrgWebSearchEnabledState] = useState(true);
+  const setOrgWebSearchEnabled = (enabled: boolean) => {
+    setOrgWebSearchEnabledState(enabled);
+    if (!enabled) setWebSearchEnabled(false);
+  };
   const [enabledSourcePackIds, setEnabledSourcePackIds] = useState<string[]>(DEFAULT_SOURCE_PACK_IDS);
   const [customPeers, setCustomPeers] = useState<string[]>([]);
   const webDisclosureDismissedRef = useRef(readWebDisclosureDismissed());
   const [webDisclosureOpen, setWebDisclosureOpen] = useState(false);
   const afterWebEnabledRef = useRef<(() => void) | null>(null);
   const [reasoningPending, setReasoningPending] = useState<(ReasoningData & { active: number }) | null>(null);
+  const [continuingOfferId, setContinuingOfferId] = useState<string | null>(null);
   // Composer-attached feedback banner: counts actual web searches (not offers)
   // in the current chat; shows after the 2nd, resets when the thread changes.
   const [webSearchCount, setWebSearchCount] = useState(0);
@@ -268,13 +312,19 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     webTimersRef.current = [];
     setReasoningPending(null);
   };
-  const turnOnWebSearch = (onEnabled?: () => void) => {
+  // localOnly: the caller keeps its own on/off state (director chat's local
+  // switch) and only needs the disclosure gate, not the shared flag.
+  const webDisclosureLocalOnlyRef = useRef(false);
+  const turnOnWebSearch = (onEnabled?: () => void, opts?: { localOnly?: boolean }) => {
+    if (!orgWebSearchEnabled) return;
+    const localOnly = !!opts?.localOnly;
     if (webDisclosureDismissedRef.current) {
-      setWebSearchEnabled(true);
+      if (!localOnly) setWebSearchEnabled(true);
       onEnabled?.();
       return;
     }
     afterWebEnabledRef.current = onEnabled ?? null;
+    webDisclosureLocalOnlyRef.current = localOnly;
     setWebDisclosureOpen(true);
   };
   const confirmWebDisclosure = (dontShowAgain: boolean) => {
@@ -283,7 +333,8 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
       writeWebDisclosureDismissed();
     }
     setWebDisclosureOpen(false);
-    setWebSearchEnabled(true);
+    if (!webDisclosureLocalOnlyRef.current) setWebSearchEnabled(true);
+    webDisclosureLocalOnlyRef.current = false;
     const after = afterWebEnabledRef.current;
     afterWebEnabledRef.current = null;
     after?.();
@@ -308,7 +359,7 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
   // lands with the reasoning kept on it as an audit trail.
   const runScriptedAnswer = (
     reasoning: ReasoningData,
-    answer: Pick<ChatMessage, "richContent" | "sources" | "webOffer" | "webOfferTitle" | "demoStep"> & { id?: string; isWebSearch?: boolean },
+    answer: Pick<ChatMessage, "richContent" | "sources" | "webOffer" | "webOfferTitle" | "webOfferDescription" | "demoStep" | "continuesOffer" | "offerAck"> & { id?: string; isWebSearch?: boolean },
   ) => {
     clearWebTimers();
     setIsGenerating(true);
@@ -326,22 +377,40 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
         { id: id ?? `${Date.now()}-ai`, role: "ai" as const, content: "", timestamp: nowTime(), reasoning, ...rest },
       ]);
       if (isWebSearch) setWebSearchCount((c) => c + 1);
+      setContinuingOfferId(null);
       setIsGenerating(false);
     }, reasoning.steps.length * WEB_REASONING_STEP_MS));
   };
   const respondToWebOffer = (messageId: string, accept: boolean) => {
     hasInteractedWithThread.current = true;
-    const mark = (status: ChatMessage["webOffer"]) =>
-      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, webOffer: status } : m)));
-    if (!accept) { mark("declined"); return; }
+    // The choice is kept as the user's own reply bubble and, for a decline, an AI
+    // acknowledgement. Both carry offerChoiceFor: V1 shows them (Claude's native
+    // pattern); V2/V3 hide them and show a system line on the answer instead.
+    const mark = (status: ChatMessage["webOffer"], reply: string, ack?: string) =>
+      setMessages((prev) => {
+        const marked = prev.map((m) => (m.id === messageId ? { ...m, webOffer: status } : m));
+        const at = marked.findIndex((m) => m.id === messageId);
+        const added: ChatMessage[] = [{ id: `${messageId}-choice`, role: "user", content: reply, timestamp: nowTime(), offerChoiceFor: messageId }];
+        if (ack) added.push({ id: `${messageId}-ack`, role: "ai", content: ack, timestamp: nowTime(), offerChoiceFor: messageId });
+        return [...marked.slice(0, at + 1), ...added, ...marked.slice(at + 1)];
+      });
+    if (!accept) {
+      mark("declined", "Not now", "Okay, I'll stick to your board materials. To check the web later, just ask or turn on web search.");
+      return;
+    }
+    // The web answer acknowledges the choice (V1 shows it) and is linked to the
+    // offer so V2/V3 can continue the same answer in place.
+    const ack = "Okay, I searched the web as well as your board materials.";
     const pending = pendingWsAnswerRef.current[messageId];
     turnOnWebSearch(() => {
-      mark("accepted");
+      mark("accepted", "Search the web");
+      setContinuingOfferId(messageId);
+      const link = { isWebSearch: true, continuesOffer: messageId, offerAck: ack };
       if (pending) {
-        runScriptedAnswer(pending.reasoning, { richContent: pending.richContent, sources: pending.sources, demoStep: pending.demoStep, isWebSearch: true });
+        runScriptedAnswer(pending.reasoning, { richContent: pending.richContent, sources: pending.sources, demoStep: pending.demoStep, ...link });
         delete pendingWsAnswerRef.current[messageId];
       } else {
-        runScriptedAnswer(WEB_ANSWER_REASONING, { richContent: WEB_ANSWER_CONTENT, sources: WEB_ANSWER_SOURCES, isWebSearch: true });
+        runScriptedAnswer(WEB_ANSWER_REASONING, { richContent: WEB_ANSWER_CONTENT, sources: WEB_ANSWER_SOURCES, ...link });
       }
     });
   };
@@ -533,6 +602,9 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     // scripted prompt returns its authored answer.
     const demoIdx = wsDemoMode ? matchWsDemoStep(text) : demoMode ? matchDemoStep(text) : -1;
     const demoStep = demoIdx >= 0 ? activeDemoSteps[demoIdx] : null;
+    // Web-search demo: the director skipped an offer and asked something else.
+    const ignoreIdx = wsDemoMode && demoIdx < 0 ? matchWsIgnoreFollowUp(text) : -1;
+    const ignoreFollowUp = ignoreIdx >= 0 ? WS_WEB_OFFERS[ignoreIdx]?.ignoreFollowUp : undefined;
     const triggerMatch = demoStep
       ? { threadTitle: demoStep.threadTitle, sources: demoStep.sources, richContent: demoStep.richContent }
       : !isOnboarding ? matchTriggerResponse(text) : null;
@@ -545,11 +617,16 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     const isFreshChat = opts?.newSession || messages.length === 0;
     const webScenario = audienceRef.current === "admin" && !demoMode && !isOnboarding && !triggerMatch && isFreshChat;
 
+    // An unanswered web search offer loses its buttons when the user moves on. V1
+    // keeps its question as a quiet line; V2/V3 leave no trace. Ignoring isn't a
+    // choice the user made, so nothing claims one.
+    setMessages((prev) => (prev.some((m) => m.webOffer === "pending") ? prev.map((m) => (m.webOffer === "pending" ? { ...m, webOffer: "ignored" } : m)) : prev));
+
     // Build the user bubble — for trigger matches use the verbatim typed text.
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       role: "user",
-      content: isOnboarding ? text : (triggerMatch ? text : webScenario ? WEB_SCENARIO_QUESTION : responseVariant.userQuestion),
+      content: isOnboarding || ignoreFollowUp ? text : (triggerMatch ? text : webScenario ? WEB_SCENARIO_QUESTION : responseVariant.userQuestion),
       timestamp: new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }),
     };
 
@@ -595,11 +672,21 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     setPrompt("");
     setIsGenerating(true);
 
+    if (ignoreFollowUp) {
+      // Board materials only. Marked with the step it belongs to, so the composer
+      // moves on to the next scripted question.
+      runScriptedAnswer(ignoreFollowUp.reasoning, { richContent: ignoreFollowUp.content, sources: ignoreFollowUp.sources, demoStep: ignoreIdx });
+      return;
+    }
+
     if (webScenario) {
       // Web already on: search straight away. Otherwise answer from board
       // materials and offer to search the web.
       if (webSearchEnabled) {
         runScriptedAnswer(WEB_DIRECT_REASONING, { richContent: WEB_ANSWER_CONTENT, sources: WEB_ANSWER_SOURCES, isWebSearch: true });
+      } else if (!orgWebSearchEnabled) {
+        // Web search turned off by the admin: board materials only, no offer.
+        runScriptedAnswer(WEB_OFFER_REASONING, { richContent: WEB_OFFER_CONTENT_NO_WEB, sources: WEB_OFFER_SOURCES });
       } else {
         runScriptedAnswer(WEB_OFFER_REASONING, { richContent: WEB_OFFER_CONTENT, sources: WEB_OFFER_SOURCES, webOffer: "pending" });
       }
@@ -613,7 +700,9 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     const wsOfferCfg = wsDemoMode && demoIdx >= 0 ? WS_WEB_OFFERS[demoIdx] : undefined;
     if (wsOfferCfg) {
       if (webSearchEnabled) {
-        runScriptedAnswer(wsOfferCfg.directReasoning, { richContent: wsOfferCfg.answerContent, sources: wsOfferCfg.answerSources, demoStep: demoIdx, isWebSearch: true });
+        runScriptedAnswer(wsOfferCfg.directReasoning, { richContent: wsOfferCfg.directContent ?? wsOfferCfg.answerContent, sources: wsOfferCfg.directSources ?? wsOfferCfg.answerSources, demoStep: demoIdx, isWebSearch: true });
+      } else if (!orgWebSearchEnabled) {
+        runScriptedAnswer(wsOfferCfg.offerReasoning, { richContent: wsOfferCfg.offerContentNoWeb, sources: wsOfferCfg.offerSources });
       } else {
         const offerId = `${Date.now()}-ai`;
         pendingWsAnswerRef.current[offerId] = {
@@ -628,6 +717,7 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
           sources: wsOfferCfg.offerSources,
           webOffer: "pending",
           webOfferTitle: wsOfferCfg.webOfferTitle,
+          webOfferDescription: wsOfferCfg.webOfferDescription,
         });
       }
       return;
@@ -693,6 +783,14 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
     // wrapper — debounce so one click advances exactly one step.
     if (now - lastCycleAtRef.current < 150) return;
     lastCycleAtRef.current = now;
+    // An unanswered offer: drop in a question that skips it, instead of the next step.
+    const pendingOffer = [...messages].reverse().find((m) => m.webOffer === "pending");
+    const pendingStep = pendingOffer ? pendingWsAnswerRef.current[pendingOffer.id]?.demoStep : undefined;
+    const skip = pendingStep !== undefined ? WS_WEB_OFFERS[pendingStep]?.ignoreFollowUp : undefined;
+    if (skip) {
+      setPrompt(skip.prompt);
+      return;
+    }
     const maxOffset = Math.max(activeDemoSteps.length - 1 - demoStepsDone, 0);
     const idx = Math.min(demoStepsDone + wsCycleOffset, activeDemoSteps.length - 1);
     const step = activeDemoSteps[idx];
@@ -809,6 +907,8 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
         demoPending,
         demoNotesOpen,
         setDemoNotesOpen,
+        processView,
+        setProcessView,
         demoShare,
         resolveDemoShare: setDemoShare,
         restartDemo: () => {
@@ -823,13 +923,18 @@ function SmartAssistProviderInner({ children }: { children: React.ReactNode }) {
         },
         cycleComposerPrompt,
         webSearchEnabled,
+        orgWebSearchEnabled,
+        setOrgWebSearchEnabled,
         turnOnWebSearch,
         turnOffWebSearch: () => setWebSearchEnabled(false),
         respondToWebOffer,
         reasoningPending,
+        continuingOfferId,
         stopGenerating: () => {
           clearDemoTimers();
           clearWebTimers();
+          setReasoningPending(null);
+          setContinuingOfferId(null);
           setIsGenerating(false);
         },
         showSourceFeedbackBanner,

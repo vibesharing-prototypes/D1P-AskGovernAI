@@ -98,12 +98,14 @@ export default function OrganizationSettingsPage() {
     setEnabledSourcePackIds: commitSourcePackIds,
     customPeers: committedPeers,
     setCustomPeers: commitPeers,
+    orgWebSearchEnabled: committedWebSearchEnabled,
+    setOrgWebSearchEnabled: commitWebSearchEnabled,
   } = useSmartAssist();
   const [activeTab, setActiveTab] = useState<SettingsTab>("Artificial intelligence (AI)");
   const [features, setFeatures] = useState(INITIAL_FEATURES);
   const [saved, setSaved] = useState(INITIAL_FEATURES);
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
-  const [savedWebSearchEnabled, setSavedWebSearchEnabled] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(committedWebSearchEnabled);
+  const [savedWebSearchEnabled, setSavedWebSearchEnabled] = useState(committedWebSearchEnabled);
   const [sourcePackIds, setSourcePackIds] = useState(committedSourcePackIds);
   const [peers, setPeers] = useState(committedPeers);
   const [peerFilingsEnabled, setPeerFilingsEnabled] = useState(false);
@@ -205,6 +207,7 @@ export default function OrganizationSettingsPage() {
   const handleSave = () => {
     setSaved(features);
     setSavedWebSearchEnabled(webSearchEnabled);
+    commitWebSearchEnabled(webSearchEnabled);
     setSavedPeerFilingsEnabled(peerFilingsEnabled);
     commitSourcePackIds(sourcePackIds);
     commitPeers(peers);
@@ -833,7 +836,7 @@ function WebSearchCheckboxRow({ checked, onToggle, disabled }: WebSearchCheckbox
               Enable web search
             </Typography>
             <Typography sx={{ fontSize: 10, color: "#575a67", lineHeight: "12px", mt: "2px" }}>
-              Let Ask GovernAI search public websites when board materials don't have the answer.{" "}
+              Let Ask GovernAI search reputable public sources when board materials don't have the answer.{" "}
               <Link
                 href="#"
                 onClick={(e) => e.preventDefault()}

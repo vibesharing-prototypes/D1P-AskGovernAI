@@ -24,11 +24,15 @@ import type { ReasoningData } from "./web-search-scenario.js";
 // the web at all (the model's own knowledge is enough), so it has no entry
 // here and never shows the offer.
 export interface WsWebOfferConfig {
-  /** Offer card title, shown while pending/declined. */
+  /** Offer card title, written as a question. V1 keeps it as a quiet line once answered. */
   webOfferTitle: string;
+  /** What the search will look for; shown above the privacy line in the offer. */
+  webOfferDescription?: string;
   /** "I checked what I already have, it's not enough" — kept on the offer message. */
   offerReasoning: ReasoningData;
   offerContent: RichBlock[];
+  /** Used when the admin has turned web search off: no offer to search. */
+  offerContentNoWeb: RichBlock[];
   offerSources: Source[];
   /** Real search terms and pages read, shown live then kept as an audit trail. */
   answerReasoning: ReasoningData;
@@ -36,6 +40,14 @@ export interface WsWebOfferConfig {
   answerSources: Source[];
   /** Used when web search is already on — skips the offer, searches directly. */
   directReasoning: ReasoningData;
+  /** Answer when web search is already on; defaults to answerContent. */
+  directContent?: RichBlock[];
+  /** Sources for directContent when its numbering differs; defaults to answerSources. */
+  directSources?: Source[];
+  /** The director skips the offer and asks something else instead of "Not now".
+   *  Answered from board materials only; the composer drops in this prompt
+   *  while the offer is unanswered. */
+  ignoreFollowUp?: { prompt: string; reasoning: ReasoningData; content: RichBlock[]; sources: Source[] };
 }
 
 export const WS_DEMO_START_PATH = "/director";
@@ -120,38 +132,106 @@ const WILDFIRE_RESOLUTION_SOURCE = (index: number, page: "4" | "5"): Source => (
   targetPage: page === "4" ? 2 : 3,
   module: "Books",
   chipData: "Q3 2026 Board Book",
+  meetingDate: "Nov 5, 2026",
 });
 
-const J2_WEB_SOURCES: Source[] = [
-  {
-    index: 3,
-    title: `${REGULATOR} — Wildfire Mitigation Plan, proposed decision`,
-    module: "Web",
-    site: "cascadia-puc.gov",
-    chipData: "Wildfire Mitigation Plan — proposed decision",
-    url: "https://www.cascadia-puc.gov/dockets/wildfire-mitigation-2026/proposed-decision",
-    published: "Oct 16, 2026",
-    snippet:
-      "The proposed decision would require expanded undergrounding commitments and enhanced vegetation management in high fire-threat districts, with a vote scheduled for the Commission's next business meeting.",
-  },
-  {
-    index: 4,
-    title: `${COMPANY} — prior-year 10-Q, wildfire risk factor`,
-    module: "Web",
-    site: "sec.gov",
-    chipData: "10-Q Q3 2025, risk factors",
-    url: "https://www.sec.gov/cgi-bin/browse-edgar",
-    published: "Nov 2025",
-    snippet:
-      "Risk factor language from the same quarter last year, filed with the SEC, used here only to compare wording against this year's draft.",
-  },
+// Earlier board materials, so the answer can say what changed over time.
+const Q2_10Q_SOURCE = (index: number): Source => ({
+  index,
+  title: "10-Q, Q2 2026 — Wildfire liability risk factor",
+  book: "Q2 2026 Board Book",
+  page: "12",
+  module: "Books",
+  chipData: "Q2 2026 Board Book",
+  meetingDate: "Aug 6, 2026",
+});
+const RISK_DECK_SOURCE = (index: number): Source => ({
+  index,
+  title: "Risk committee deck — Wildfire liability update",
+  book: "September 2026 Risk Committee Book",
+  page: "7",
+  module: "Books",
+  chipData: "September 2026 Risk Committee Book",
+  meetingDate: "Sep 17, 2026",
+});
+const J2_BOARD_SOURCES: Source[] = [
+  WILDFIRE_RESOLUTION_SOURCE(1, "4"),
+  WILDFIRE_RESOLUTION_SOURCE(2, "5"),
+  Q2_10Q_SOURCE(3),
+  RISK_DECK_SOURCE(4),
 ];
 
+// Peer utilities are invented, like every other name in this script.
+const PEER_A = "Pacific Crest Utilities";
+const PEER_B = "Bayline Energy";
+const PEER_A_SHORT = "Pacific Crest";
+const PEER_B_SHORT = "Bayline";
+// Source numbers depend on the path: the direct answer also cites the risk deck
+// (4), so the numbers after the board books start one later there.
+const J2_DISCLOSURE_POLICY_SOURCE = (index: number): Source => ({
+  index,
+  title: "Disclosure policy — Risk factor and loss estimate disclosures",
+  book: "Resource Center",
+  page: "3",
+  module: "Resource Center",
+  chipData: "Disclosure policy",
+  published: "Mar 12, 2026",
+  deepLink: "/director/resource-center",
+});
+const J2_WEB_SOURCES = (first: number): Source[] => [
+  {
+    index: first,
+    title: `${PEER_A} — 10-Q, Q3 2026, wildfire risk factors`,
+    module: "Web",
+    webType: "document",
+    site: "sec.gov",
+    chipData: `${PEER_A} 10-Q, Q3 2026`,
+    url: "https://www.sec.gov/cgi-bin/browse-edgar",
+    published: "Nov 4, 2026",
+    snippet: "Wildfire liability, inverse condemnation and the state wildfire fund, as described in the latest quarterly filing.",
+  },
+  {
+    index: first + 1,
+    title: `${PEER_B} — 10-Q, Q3 2026, wildfire risk factors`,
+    module: "Web",
+    webType: "document",
+    site: "sec.gov",
+    chipData: `${PEER_B} 10-Q, Q3 2026`,
+    url: "https://www.sec.gov/cgi-bin/browse-edgar",
+    published: "Nov 6, 2026",
+    snippet: "Wildfire loss estimate, the method behind it, and the state wildfire fund's capacity.",
+  },
+  {
+    index: first + 2,
+    title: "California utilities widen wildfire risk disclosures as state fund faces pressure",
+    module: "Web",
+    webType: "news",
+    site: "westcoastenergynews.com",
+    chipData: "Utilities widen wildfire disclosures",
+    url: "https://www.westcoastenergynews.com/utilities/wildfire-liability-disclosures-2026",
+    published: "Nov 9, 2026",
+    snippet: "Several utilities now warn investors that one major fire could use up the state wildfire fund, and some add the method behind their loss estimates.",
+  },
+  {
+    index: first + 3,
+    title: "Wildfire fund — claims capacity and annual report",
+    module: "Web",
+    webType: "page",
+    site: "cascadia-wildfirefund.gov",
+    chipData: "Wildfire fund capacity",
+    url: "https://www.cascadia-wildfirefund.gov/about/capacity",
+    published: "Oct 28, 2026",
+    snippet: "The fund's claims-paying capacity is shared by all participating utilities, and a single large fire could reduce it for the rest of the year.",
+  },
+];
+const J2_WEB_SOURCES_DIRECT = J2_WEB_SOURCES(6);
+const J2_WEB_SOURCES_ANSWER = J2_WEB_SOURCES(5);
+
 const J2_RAIL: DemoRailNote = {
-  source: "Board materials (this year's draft 10-Q) + web (last year's filed 10-Q, the regulator's docket)",
+  source: "Board materials (draft 10-Q, Q2 board book, risk committee deck) + web (other utilities' latest 10-Qs)",
   today: [
-    "Reads the draft risk-factor language and tries to remember how it read last year — or asks Legal to pull the old filing and diff it by hand.",
-    "No blackline exists between quarters today (Director M's stated real pain point).",
+    "Reads other utilities' filings by hand, or asks Legal to pull them and compare the wording.",
+    "No side-by-side view of peer language exists today (Director M's stated real pain point).",
   ],
   benefits: [
     AI_FIT_NOTE(
@@ -167,115 +247,115 @@ const J2_RAIL: DemoRailNote = {
   useCases: [],
 };
 
+// What the board materials say, stated objectively, with how it changed over time.
+const J2_BOARD_SUMMARY: RichBlock[] = [
+  { type: "p", spans: ["Here's how your board materials describe your wildfire liability:"] },
+  {
+    type: "list",
+    items: [
+      ["Your Q3 draft 10-Q says you can be held liable for wildfire damage under inverse condemnation, even without negligence. ", { cite: 1 }],
+      ["It also says insurance and the state wildfire fund may not cover every loss. ", { cite: 1 }],
+      ["It estimates losses from the 2025 fire season at $180–240 million, up from $150–200 million in the Q2 10-Q. ", { cite: 2 }, " ", { cite: 3 }],
+      ["The September risk committee deck uses the same estimate and says the method behind it hasn't changed. ", { cite: 4 }],
+    ],
+  },
+];
+
+// Peer comparison, as in Figma: one bullet per topic, then where the director's language differs.
+// `doc` is the disclosure policy's source number; the peer filings and news follow it.
+const j2Comparison = (doc: number, a: number, b: number, news: number, fund: number): RichBlock[] => [
+  { type: "p", spans: [`Here's how your draft 10-Q compares with the latest 10-Qs from ${PEER_A} and ${PEER_B}:`] },
+  {
+    type: "list",
+    items: [
+      [`Liability without negligence: all three name inverse condemnation. ${PEER_A_SHORT} adds that it may seek rate recovery for uncovered costs. `, { cite: 1 }, " ", { cite: a }],
+      [`Loss estimate: you give a range without the method behind it, which your disclosure policy says to state. ${PEER_A_SHORT} gives no range, and ${PEER_B_SHORT} gives a range and its method. `, { cite: 2 }, " ", { cite: doc }, " ", { cite: a }, " ", { cite: b }],
+      ["State wildfire fund: your wording hasn't changed since Q2, but both peers add that one major fire could use up the fund, recent news says the same, and the fund's own page says one fire could reduce its capacity. ", { cite: 3 }, " ", { cite: a }, " ", { cite: b }, " ", { cite: news }, " ", { cite: fund }],
+    ],
+  },
+  { type: "p", spans: ["Where your language differs: you give a loss range without the method behind it, and you don't mention that the state wildfire fund could run out."] },
+];
+const J2_COMPARISON = j2Comparison(5, 6, 7, 8, 9);
+const J2_COMPARISON_ANSWER = j2Comparison(4, 5, 6, 7, 8);
+
 const STEP_2: DemoStep = {
-  prompt: "How has our wildfire mitigation plan disclosure changed since last year's 10-Q?",
-  threadTitle: "Wildfire disclosure drift, Q3 vs last year",
-  reasoningIntro: "I'll compare this quarter's draft risk-factor language with the filing from the same quarter last year, then check the regulator's current docket for anything that should be reflected.",
+  prompt: "How are the other California utilities describing their wildfire liability in their latest 10-Qs? I want to see where our language is drifting from theirs.",
+  threadTitle: "Wildfire liability language vs peers",
+  reasoningIntro: "I'll check how your board materials describe wildfire liability, then search the web for other California utilities' latest 10-Qs and compare the wording.",
   // The real reasoning trail (offer + full search) lives in J2_WEB_OFFER
   // below and renders via MessageReasoning/WebSearchOfferCard, not this flat
   // DemoStep path — kept empty so the two don't both render.
   reasoning: [],
-  sources: [WILDFIRE_RESOLUTION_SOURCE(1, "4"), WILDFIRE_RESOLUTION_SOURCE(2, "5"), ...J2_WEB_SOURCES],
-  richContent: [
-    {
-      type: "p",
-      spans: [
-        "The draft risk factor adds two things that weren't in last year's filing, and leaves one thing unchanged that the regulator's pending decision may affect.",
-      ],
-    },
-    {
-      type: "table",
-      columns: ["Section", "This year (draft)", "Last year (filed)", "Why it matters"],
-      defaultTextColor: true,
-      rows: [
-        [
-          ["Undergrounding commitments"],
-          ["New paragraph describing expanded undergrounding in high fire-threat districts. ", { cite: 1 }],
-          ["Not mentioned. ", { cite: 4 }],
-          [`Matches language in ${REGULATOR}'s proposed decision, not yet final. `, { cite: 3 }],
-        ],
-        [
-          ["Vegetation management cost estimate"],
-          ["Cost range widened by roughly 15%. ", { cite: 2 }],
-          ["Narrower range, same methodology. ", { cite: 4 }],
-          ["Worth confirming with Legal whether the wider range needs its own explanation."],
-        ],
-        [
-          ["Litigation exposure from prior fire seasons"],
-          ["Unchanged boilerplate. ", { cite: 2 }],
-          ["Same boilerplate. ", { cite: 4 }],
-          [`If the regulator's decision lands before filing, this section may need an update — the vote is still pending. `, { cite: 3 }],
-        ],
-      ],
-    },
-    {
-      type: "p",
-      spans: [
-        "I'm flagging this for your review, not deciding it for you: the two changes track the regulator's pending decision reasonably closely, but whether that's sufficient disclosure is a judgment call for you and Legal, not something I can confirm.",
-      ],
-    },
-    { type: "p", spans: ["The regulator's decision is proposed, not final, as of October 16, 2026. AI-generated content may have inaccuracies."] },
-  ],
+  sources: [...J2_BOARD_SOURCES, J2_DISCLOSURE_POLICY_SOURCE(5), ...J2_WEB_SOURCES_DIRECT],
+  // Web search already on: one answer with the board summary, then the comparison.
+  richContent: [...J2_BOARD_SUMMARY, ...J2_COMPARISON],
   rail: J2_RAIL,
 };
 
+const J2_READ_STEP = {
+  title: "Read your board materials",
+  tool: "file_read" as const,
+  text: "Read the wildfire liability sections of your Q3 draft 10-Q, the Q2 10-Q and the September risk committee deck.",
+};
+const J2_SEARCH_STEPS = [
+  {
+    title: "Search the web",
+    tool: "web_search" as const,
+    searchSummary: "other California utilities' latest 10-Q wildfire liability language",
+    queries: ["California utility 10-Q Q3 2026 wildfire liability risk factor", "California utilities inverse condemnation wildfire fund 10-Q 2026"],
+  },
+  {
+    title: "Read web pages",
+    tool: "web_fetch" as const,
+    pages: J2_WEB_SOURCES_ANSWER.map((s) => ({ site: s.site!, title: s.title })),
+    note: `Found the latest 10-Qs from ${PEER_A} and ${PEER_B}, a recent news report and the state wildfire fund's page.`,
+  },
+  { title: "Compare the language", text: "Compared how each filing describes liability without negligence, the loss estimate and the state wildfire fund." },
+];
+
 const J2_WEB_OFFER: WsWebOfferConfig = {
-  webOfferTitle: "Search the web for last year's filing and the regulator's docket",
+  webOfferTitle: "Search the web for peer filings?",
+  webOfferDescription: "I'll look for the latest 10-Q wildfire disclosures from other California utilities.",
   offerReasoning: {
-    intro: "I'll check your board materials for the draft language first.",
-    steps: [
-      { title: "Read the draft 10-Q", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, pages 4–5." },
-    ],
+    intro: "I'll check your board materials first.",
+    steps: [J2_READ_STEP],
   },
   offerContent: [
-    {
-      type: "p",
-      spans: [
-        "Your draft risk factor adds a new paragraph on undergrounding commitments and widens the vegetation management cost estimate. ",
-        { cite: 1 },
-      ],
-    },
-    {
-      type: "p",
-      spans: [
-        "I don't have last year's filing or the regulator's current docket to compare this against — I can search the web for both.",
-      ],
-    },
+    ...J2_BOARD_SUMMARY,
+    { type: "p", spans: ["Your board materials don't include other utilities' filings, so I can't compare your language with theirs from what's in Diligent alone."] },
   ],
-  offerSources: [WILDFIRE_RESOLUTION_SOURCE(1, "4"), WILDFIRE_RESOLUTION_SOURCE(2, "5")],
-  answerReasoning: {
-    intro: STEP_2.reasoningIntro,
-    steps: [
-      { title: "Read the draft 10-Q", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, pages 4–5." },
+  offerContentNoWeb: [
+    ...J2_BOARD_SUMMARY,
+    { type: "p", spans: ["Your board materials don't include other utilities' filings, so I can't compare your language with theirs."] },
+  ],
+  offerSources: J2_BOARD_SOURCES,
+  answerReasoning: { intro: STEP_2.reasoningIntro, steps: [J2_READ_STEP, ...J2_SEARCH_STEPS] },
+  // After the offer the board summary is already on screen just above, so the
+  // web answer doesn't repeat it (the acknowledgement line is added on accept).
+  answerContent: J2_COMPARISON_ANSWER,
+  answerSources: [WILDFIRE_RESOLUTION_SOURCE(1, "4"), WILDFIRE_RESOLUTION_SOURCE(2, "5"), Q2_10Q_SOURCE(3), J2_DISCLOSURE_POLICY_SOURCE(4), ...J2_WEB_SOURCES_ANSWER],
+  directSources: STEP_2.sources,
+  directContent: STEP_2.richContent,
+  directReasoning: { intro: STEP_2.reasoningIntro, steps: [J2_READ_STEP, ...J2_SEARCH_STEPS] },
+  ignoreFollowUp: {
+    prompt: "Leave the peers for now. What changed in our own wording between the Q2 10-Q and the Q3 draft?",
+    reasoning: {
+      intro: "I'll compare the two filings in your board materials.",
+      steps: [{ title: "Compare your Q2 10-Q and Q3 draft", tool: "file_read", text: "Read the wildfire liability sections of both filings and the September risk committee deck." }],
+    },
+    content: [
+      { type: "p", spans: ["Between your Q2 10-Q and the Q3 draft, one thing changed:"] },
       {
-        title: "Search the web",
-        queries: [
-          "Cascadia Electric Power 10-Q wildfire risk factor prior year",
-          "Cascadia Utilities Commission wildfire mitigation plan decision 2026",
+        type: "list",
+        items: [
+          ["The loss estimate for the 2025 fire season went up from $150–200 million to $180–240 million. ", { cite: 2 }, " ", { cite: 3 }],
+          ["Liability without negligence is worded the same in both. ", { cite: 1 }],
+          ["The state wildfire fund is worded the same in both. ", { cite: 3 }],
+          ["The September risk committee deck says the method behind the estimate hasn't changed. ", { cite: 4 }],
         ],
-        pages: J2_WEB_SOURCES.map((s) => ({ site: s.site!, title: s.title })),
-        note: "Found the prior-year filing and the regulator's pending decision.",
       },
-      { title: "Compare the language", text: "Compared this quarter's draft wording against the same section last year, and checked both against the regulator's current docket." },
     ],
-  },
-  answerContent: STEP_2.richContent,
-  answerSources: STEP_2.sources,
-  directReasoning: {
-    intro: "I'll check your board materials, search the web for last year's filing and the regulator's docket, and compare the two.",
-    steps: [
-      { title: "Read the draft 10-Q", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, pages 4–5." },
-      {
-        title: "Search the web",
-        queries: [
-          "Cascadia Electric Power 10-Q wildfire risk factor prior year",
-          "Cascadia Utilities Commission wildfire mitigation plan decision 2026",
-        ],
-        pages: J2_WEB_SOURCES.map((s) => ({ site: s.site!, title: s.title })),
-        note: "Found the prior-year filing and the regulator's pending decision.",
-      },
-      { title: "Compare the language", text: "Compared this quarter's draft wording against the same section last year, and checked both against the regulator's current docket." },
-    ],
+    sources: J2_BOARD_SOURCES,
   },
 };
 
@@ -283,9 +363,10 @@ const J2_WEB_OFFER: WsWebOfferConfig = {
 
 const J3_WEB_SOURCES: Source[] = [
   {
-    index: 1,
+    index: 2,
     title: `${REGULATOR} — Wildfire Mitigation Plan docket, vote scheduled`,
     module: "Web",
+    webType: "document",
     site: "cascadia-puc.gov",
     chipData: "Wildfire Mitigation Plan — vote scheduled",
     url: "https://www.cascadia-puc.gov/dockets/wildfire-mitigation-2026",
@@ -293,19 +374,21 @@ const J3_WEB_SOURCES: Source[] = [
     snippet: "The Commission's vote on the proposed decision is now scheduled, after being pending since mid-October.",
   },
   {
-    index: 2,
+    index: 3,
     title: "Analyst note: two downgrades cite wildfire liability exposure",
     module: "Web",
+    webType: "news",
     site: "marketwatch.com",
     chipData: "Analyst note, Nov 2026",
     url: "https://www.marketwatch.com/",
-    published: "Nov 14, 2026",
+    published: "Nov 10, 2026",
     snippet: "Two sell-side analysts moved to Hold this week, both citing wildfire liability exposure; three others kept Buy ratings unchanged.",
   },
   {
-    index: 3,
+    index: 4,
     title: `${TRADE_GROUP} — federal wildfire liability fund proposal, updated position`,
     module: "Web",
+    webType: "page",
     site: "westernutilities.org",
     chipData: "Federal liability fund — updated position",
     url: "https://www.westernutilities.org/policy/wildfire-liability-fund",
@@ -337,20 +420,28 @@ const J3_RAIL: DemoRailNote = {
 const STEP_3: DemoStep = {
   prompt: "Anything new on the wildfire front since I last checked?",
   threadTitle: "What's new — wildfire and related coverage",
-  reasoningIntro: "I'll search the web for anything new since your last session.",
+  reasoningIntro: "I'll check your board materials, then search the web for anything new since your last session.",
   // The real reasoning trail (offer + full search) lives in J3_WEB_OFFER
   // below and renders via MessageReasoning/WebSearchOfferCard, not this flat
   // DemoStep path — kept empty so the two don't both render.
   reasoning: [],
-  sources: J3_WEB_SOURCES,
+  // Board materials ground the answer (what the director last saw), the web says what changed since.
+  sources: [WILDFIRE_RESOLUTION_SOURCE(1, "4"), ...J3_WEB_SOURCES],
   richContent: [
-    { type: "p", spans: ["Three things changed since your last session — I'm surfacing them, not deciding which matters most:"] },
+    {
+      type: "p",
+      spans: [
+        `Your Q3 2026 board book still describes ${REGULATOR}'s Wildfire Mitigation Plan as a pending proposed decision. `,
+        { cite: 1 },
+      ],
+    },
+    { type: "p", spans: ["Three things changed since your last session, listed without prioritization:"] },
     {
       type: "list",
       items: [
-        [`${REGULATOR}'s Wildfire Mitigation Plan vote is now scheduled, after being a pending proposed decision since October. `, { cite: 1 }],
-        ["Two sell-side analysts moved to Hold this week, citing wildfire liability exposure; three others kept Buy ratings unchanged — worth a look if you want the outlier view before the vote. ", { cite: 2 }],
-        [`${TRADE_GROUP} updated its position on a federal wildfire liability backstop fund. `, { cite: 3 }],
+        [`${REGULATOR}'s Wildfire Mitigation Plan vote is now scheduled, after being a pending proposed decision since October. `, { cite: 2 }],
+        ["Two sell-side analysts moved to Hold this week, citing wildfire liability exposure. Three others kept Buy ratings unchanged. That's worth a look if you want the outlier view before the vote. ", { cite: 3 }],
+        [`${TRADE_GROUP} updated its position on a federal wildfire liability backstop fund. `, { cite: 4 }],
       ],
     },
     { type: "p", spans: ["Nothing here needs action from you today — this is what's changed, for you to open if and when you want to."] },
@@ -359,7 +450,7 @@ const STEP_3: DemoStep = {
 };
 
 const J3_WEB_OFFER: WsWebOfferConfig = {
-  webOfferTitle: "Search the web for what's changed",
+  webOfferTitle: "Search the web for what's changed?",
   offerReasoning: {
     intro: "I'll check what's saved for this board, then let you know if I need to go further.",
     steps: [
@@ -374,24 +465,34 @@ const J3_WEB_OFFER: WsWebOfferConfig = {
       ],
     },
   ],
+  offerContentNoWeb: [
+    {
+      type: "p",
+      spans: ["I don't have anything newer than your last session in your board materials."],
+    },
+  ],
   offerSources: [],
   answerReasoning: {
     intro: STEP_3.reasoningIntro,
     steps: [
+      { title: "Check your board materials", tool: "file_read", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, page 4. It still describes the vote as pending." },
       {
         title: "Check the regulator's docket",
+        tool: "web_search",
         queries: ["Cascadia Utilities Commission Wildfire Mitigation Plan docket vote"],
         pages: [{ site: J3_WEB_SOURCES[0].site!, title: J3_WEB_SOURCES[0].title }],
         note: "The vote, pending since October, is now scheduled.",
       },
       {
         title: "Check analyst coverage",
+        tool: "web_search",
         queries: ["Cascadia Electric Power analyst rating wildfire liability November 2026"],
         pages: [{ site: J3_WEB_SOURCES[1].site!, title: J3_WEB_SOURCES[1].title }],
         note: "Two downgrades this week, both citing wildfire liability.",
       },
       {
         title: "Check the trade association",
+        tool: "web_search",
         queries: ["Western Utilities Council federal wildfire liability fund position"],
         pages: [{ site: J3_WEB_SOURCES[2].site!, title: J3_WEB_SOURCES[2].title }],
         note: "Updated its position on the federal wildfire liability fund.",
@@ -400,23 +501,41 @@ const J3_WEB_OFFER: WsWebOfferConfig = {
   },
   answerContent: STEP_3.richContent,
   answerSources: STEP_3.sources,
+  ignoreFollowUp: {
+    prompt: "Where did we leave the mitigation plan vote in the last board book?",
+    reasoning: {
+      intro: "I'll check your latest board book.",
+      steps: [{ title: "Check your board materials", tool: "file_read", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, page 4." }],
+    },
+    content: [
+      {
+        type: "p",
+        spans: [`Your Q3 2026 board book describes ${REGULATOR}'s Wildfire Mitigation Plan as a pending proposed decision, with no vote date yet. `, { cite: 1 }],
+      },
+    ],
+    sources: [WILDFIRE_RESOLUTION_SOURCE(1, "4")],
+  },
   directReasoning: {
-    intro: "I'll search the web for anything new since your last session.",
+    intro: "I'll check your board materials, then search the web for anything new since your last session.",
     steps: [
+      { title: "Check your board materials", tool: "file_read", text: "Read the wildfire mitigation risk factor in your Q3 2026 board book, page 4. It still describes the vote as pending." },
       {
         title: "Check the regulator's docket",
+        tool: "web_search",
         queries: ["Cascadia Utilities Commission Wildfire Mitigation Plan docket vote"],
         pages: [{ site: J3_WEB_SOURCES[0].site!, title: J3_WEB_SOURCES[0].title }],
         note: "The vote, pending since October, is now scheduled.",
       },
       {
         title: "Check analyst coverage",
+        tool: "web_search",
         queries: ["Cascadia Electric Power analyst rating wildfire liability November 2026"],
         pages: [{ site: J3_WEB_SOURCES[1].site!, title: J3_WEB_SOURCES[1].title }],
         note: "Two downgrades this week, both citing wildfire liability.",
       },
       {
         title: "Check the trade association",
+        tool: "web_search",
         queries: ["Western Utilities Council federal wildfire liability fund position"],
         pages: [{ site: J3_WEB_SOURCES[2].site!, title: J3_WEB_SOURCES[2].title }],
         note: "Updated its position on the federal wildfire liability fund.",
@@ -425,19 +544,18 @@ const J3_WEB_OFFER: WsWebOfferConfig = {
   },
 };
 
-// Keyed by index into WS_DEMO_STEPS (0 = J3, 1 = J2). J1 (index 2) has no
+// Keyed by index into WS_DEMO_STEPS (0 = J2, 1 = J3). J1 (index 2) has no
 // entry — it never shows the web-search offer.
 export const WS_WEB_OFFERS: Partial<Record<number, WsWebOfferConfig>> = {
-  0: J3_WEB_OFFER,
-  1: J2_WEB_OFFER,
+  0: J2_WEB_OFFER,
+  1: J3_WEB_OFFER,
 };
 
-// Ordered as he'd actually hit them while prepping: he opens the assistant to
-// check what's changed (J3), that leads into the deeper disclosure-drift
-// comparison (J2), and the quick term lookup (J1) comes up as an aside along
-// the way — not as the cold open (Fru, 2026-11-18: the original J1-first
-// order made a trivial lookup the very first thing he'd ever ask).
-export const WS_DEMO_STEPS: DemoStep[] = [STEP_3, STEP_2, STEP_1];
+// Opens with the peer-filings comparison (J2), the same question as the Figma
+// proactive-offer screens, because it compares board materials with external
+// sources (Fru, 2026-11-27). Then what's changed (J3), then the quick term
+// lookup (J1) as an aside — never the cold open (Fru, 2026-11-18).
+export const WS_DEMO_STEPS: DemoStep[] = [STEP_2, STEP_3, STEP_1];
 
 function normalise(text: string): string {
   return text.trim().toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ").replace(/[?.]+$/, "");
@@ -446,6 +564,13 @@ function normalise(text: string): string {
 const WS_STEP_BY_PROMPT = new Map(WS_DEMO_STEPS.map((s, i) => [normalise(s.prompt), i]));
 
 /** Index of the scripted web-search step whose prompt matches `text` exactly, or -1. */
+/** Index of the step whose offer-skipping follow-up this is, or -1. */
+export function matchWsIgnoreFollowUp(text: string): number {
+  const t = normalise(text);
+  for (const [i, cfg] of Object.entries(WS_WEB_OFFERS)) if (cfg?.ignoreFollowUp && normalise(cfg.ignoreFollowUp.prompt) === t) return Number(i);
+  return -1;
+}
+
 export function matchWsDemoStep(text: string): number {
   return WS_STEP_BY_PROMPT.get(normalise(text)) ?? -1;
 }
@@ -458,16 +583,16 @@ export const WS_DEMO_INTRO_1 = {
   bullets: [
     `Independent director at ${COMPANY}, a regulated utility. Lawyer by training, "an extensive user of agentic AI" outside board work.`,
     "Today, none of his boards has web search turned on inside Diligent — he keeps public-information research entirely outside the product.",
-    "Three jobs, scoped in the AI UX journal's phase 2: staying current between meetings (J3, Inform), comparing outside developments against his own board materials (J2, Augment), and quick term lookups (J1, Automate).",
-    "This flow shows all three, back to back, as he'd actually hit them while preparing — starting with what's changed, not with a trivial lookup.",
+    "Three jobs, scoped in the AI UX journal's phase 2: comparing his own board materials with outside sources (J2, Augment), staying current between meetings (J3, Inform), and quick term lookups (J1, Automate).",
+    "This flow shows all three, back to back — starting with how peers word their wildfire liability, not with a trivial lookup.",
   ],
 };
 
 export const WS_DEMO_INTRO_2 = {
   headline: "Three different jobs, three different AI roles — not one on/off switch.",
   steps: [
+    "A legally sensitive comparison of his board materials with peers' filings — AI drafts it, he reviews before relying on it.",
     "Staying on top of a slow-moving regulatory story between meetings — AI surfaces what changed, he decides what to open.",
-    "A legally sensitive comparison against his own board materials — AI drafts it, he reviews before relying on it.",
     "A quick, slightly embarrassing shorthand question, along the way — answered directly, no review step.",
   ],
   footer: "Same feature, same web search toggle — three different levels of AI involvement, chosen in phase 2 of the AI UX journal, not by guesswork.",
@@ -477,8 +602,8 @@ export const WS_DEMO_SUMMARY_PATH = "/demo/web-search/summary";
 
 export const WS_DEMO_SUMMARY = {
   rows: [
-    { step: 1, question: "What's new since I last checked?", source: "Web" },
-    { step: 2, question: "Wildfire disclosure drift vs. last year", source: "Books + Web" },
+    { step: 1, question: "Wildfire liability language vs. peers", source: "Books + Web" },
+    { step: 2, question: "What's new since I last checked?", source: "Books + Web" },
     { step: 3, question: "What's \"rate base\" mean?", source: "Model's own knowledge" },
   ].map((r, i) => ({ ...r, possibleToday: WS_DEMO_STEPS[i].rail.possibleToday })),
   lines: [

@@ -94,10 +94,13 @@ import DemoRail from "./demo/DemoRail.js";
 import SuggestionChips from "./SuggestionChips.js";
 import { AiInaccuracyDisclaimer } from "./AiDisclaimers.js";
 import CitationPreviewPanel from "./CitationPreviewPanel.js";
-import { useSmartAssist } from "../context/SmartAssistContext.js";
+import { composerPlaceholderFor, useSmartAssist, separateOfferFlow } from "../context/SmartAssistContext.js";
 import WebSearchComposerChip from "./webSearch/WebSearchComposerChip.js";
+import WebSearchToggleButton from "./webSearch/WebSearchToggleButton.js";
+import { COMPOSER_FEATURES, PROTOTYPE_FEATURES, hasOtherTools } from "../config/composerFeatures.js";
+import ProcessViewSwitcher from "./demo/ProcessViewSwitcher.js";
 import { WEB_SCENARIO_QUESTION } from "../data/web-search-scenario.js";
-import { MessageReasoning, PendingReasoning, WebSearchOfferCard } from "./webSearch/WebSearchMessageParts.js";
+import { AnswerBlocks, MessageReasoning, OfferContinuation, PendingReasoning, WebSearchOfferCard } from "./webSearch/WebSearchMessageParts.js";
 import { useCitationPreview } from "../context/CitationPreviewContext.js";
 
 // ─── Figma-sourced constants ───────────────────────────────────────────────────
@@ -1359,10 +1362,13 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
     demoNotesOpen,
     setDemoNotesOpen,
     webSearchEnabled,
+    orgWebSearchEnabled,
     turnOnWebSearch,
     turnOffWebSearch,
     stopGenerating,
     reasoningPending,
+    processView,
+    continuingOfferId,
     cycleComposerPrompt,
     showSourceFeedbackBanner,
     dismissSourceFeedbackBanner,
@@ -1430,7 +1436,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
   const [activeAgentMode, setActiveAgentMode] = useState<string | null>(null);
   const [deepResearchActive, setDeepResearchActive] = useState(false);
   // Search scope: null = default (all materials), "books" = Current & archived books, "resource" = Resource center, "book" = current book
-  const [searchScope, setSearchScope] = useState<"books" | "resource" | "dataroom" | "tasks" | "decisions" | "questionnaires" | "book" | null>(inBook ? "book" : null);
+  const [searchScope, setSearchScope] = useState<"books" | "resource" | "dataroom" | "tasks" | "decisions" | "questionnaires" | "book" | null>(inBook && COMPOSER_FEATURES.bookScope ? "book" : null);
   const submenuDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
@@ -1448,9 +1454,14 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
   // admin-side only. The director view keeps its original local switch.
   const webShared = (audience === "admin" && !demoMode) || wsDemoMode;
   const [localWebOn, setLocalWebOn] = useState(false);
-  const webOn = webShared ? webSearchEnabled : localWebOn;
+  const webOn = orgWebSearchEnabled && (webShared ? webSearchEnabled : localWebOn);
   const toggleWebSearch = () => {
-    if (!webShared) { setLocalWebOn((v) => !v); return; }
+    if (!webShared) {
+      if (localWebOn) { setLocalWebOn(false); return; }
+      closeToolsMenus();
+      turnOnWebSearch(() => setLocalWebOn(true), { localOnly: true });
+      return;
+    }
     if (webSearchEnabled) { turnOffWebSearch(); return; }
     closeToolsMenus();
     turnOnWebSearch();
@@ -1715,14 +1726,20 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
   const activeAgentModeData = activeAgentMode ? (AGENT_REPORTING.find(a => a.id === activeAgentMode) ?? null) : null;
   const anyChipActive = webOn || searchScope !== null || !!activeExpertSkillData || !!activeAgentModeData || deepResearchActive;
 
-  const scopedPlaceholder = "Ask anything about your board materials";
+  const scopedPlaceholder = composerPlaceholderFor(searchScope === "book", webOn);
   const chatboxLeadingActions = (
     <>
+      {COMPOSER_FEATURES.attachFile && (
       <Tooltip title="Attach file">
         <IconButton size="small" onClick={() => attachmentInputRef.current?.click()} sx={{ width: 32, height: 32, p: "4px", borderRadius: "12px", color: "#232429" }}>
           <UploadFileIcon />
         </IconButton>
       </Tooltip>
+      )}
+      {COMPOSER_FEATURES.webSearchEntry === "direct" && orgWebSearchEnabled && (
+        <WebSearchToggleButton enabled={webOn} onToggle={toggleWebSearch} />
+      )}
+      {(COMPOSER_FEATURES.webSearchEntry === "menu" ? orgWebSearchEnabled || hasOtherTools : hasOtherTools) && (
       <Box ref={toolsButtonRef} sx={{ display: "inline-flex", alignSelf: "center" }}>
         {anyChipActive ? (
           <Tooltip title="Tools">
@@ -1749,14 +1766,15 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
           </Button>
         )}
       </Box>
-      <WebSearchComposerChip enabled={webOn} onTurnOff={() => (webShared ? turnOffWebSearch() : setLocalWebOn(false))} />
+      )}
+      {COMPOSER_FEATURES.webSearchEntry === "menu" && <WebSearchComposerChip enabled={webOn} onTurnOff={() => (webShared ? turnOffWebSearch() : setLocalWebOn(false))} />}
       {searchScope !== null && (
         <Chip
           variant="outlined"
           size="small"
           icon={<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M15.8894 16.6474L10.9263 11.6843C10.5096 12.0005 10.0527 12.2454 9.55559 12.4191C9.05848 12.5927 8.54553 12.6795 8.01674 12.6795C6.71694 12.6795 5.61196 12.2245 4.7018 11.3146C3.79163 10.4047 3.33655 9.30026 3.33655 8.00133C3.33655 6.70238 3.79151 5.59751 4.70142 4.68672C5.61134 3.77595 6.71577 3.32056 8.01471 3.32056C9.31365 3.32056 10.4185 3.77564 11.3293 4.68581C12.2401 5.59597 12.6955 6.70095 12.6955 8.00074C12.6955 8.54556 12.606 9.06653 12.427 9.56364C12.2481 10.0608 12.0058 10.5096 11.7003 10.9103L16.6634 15.8734L15.8894 16.6474ZM8.01601 11.5962C9.02028 11.5962 9.87071 11.2479 10.5673 10.5513C11.2639 9.85472 11.6122 9.00429 11.6122 8.00002C11.6122 6.99574 11.2639 6.14531 10.5673 5.44872C9.87071 4.75214 9.02028 4.40385 8.01601 4.40385C7.01173 4.40385 6.1613 4.75214 5.46471 5.44872C4.76815 6.14531 4.41986 6.99574 4.41986 8.00002C4.41986 9.00429 4.76815 9.85472 5.46471 10.5513C6.1613 11.2479 7.01173 11.5962 8.01601 11.5962Z" fill="currentColor"/></svg>}
           label={searchScopeLabel}
-          onDelete={() => setSearchScope(inBook ? "book" : null)}
+          onDelete={() => setSearchScope(searchScope === "book" || !inBook || !COMPOSER_FEATURES.bookScope ? null : "book")}
           sx={{ alignSelf: "center", height: 24, borderRadius: "9999px", borderColor: "#888B9A", fontSize: "12px", fontWeight: 400, lineHeight: "16px", color: "#232429", "& .MuiChip-icon": { color: "#232429", width: 16, height: 16, ml: "6px", flexShrink: 0 } }}
         />
       )}
@@ -1792,11 +1810,13 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
 
   const chatboxTrailingActions = (
     <>
+      {COMPOSER_FEATURES.voiceInput && (
       <Tooltip title="Voice input" placement="top">
         <IconButton size="small" sx={{ width: 32, height: 32, p: "4px", borderRadius: "8px", color: "#232429" }}>
           <ChatMicrophoneIcon />
         </IconButton>
       </Tooltip>
+      )}
     </>
   );
 
@@ -1855,7 +1875,8 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
           </Typography>
 
           <Stack direction="row" gap="8px" alignItems="center">
-            {demoMode && (
+            <ProcessViewSwitcher />
+            {demoMode && PROTOTYPE_FEATURES.presentationNotes && (
               <IconButton
                 size="small"
                 onClick={() => setDemoNotesOpen(!demoNotesOpen)}
@@ -2088,7 +2109,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
                               {chatTimestamp && threadSplitIndex !== null && threadSplitIndex >= 0 && index === threadSplitIndex && (
                                 <AIChatTimestamp time={chatTimestamp} />
                               )}
-                              {msg.role === "user" ? (
+                              {(msg.offerChoiceFor || msg.continuesOffer) && !separateOfferFlow(processView) ? null : msg.role === "user" ? (
                                 <AIChatUserMessage
                                   alignment="end"
                                   message={msg.content}
@@ -2124,7 +2145,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
                                       avatar={<AIChatMessageAvatar uniqueId="smart-assist" imageUrl={smartAssistAvatarUrl} avatarProps={{ sx: { borderRadius: "8px", backgroundColor: "transparent", border: "none", boxShadow: "none" } }} />}
                                     />
                                   }
-                                  footer={
+                                  footer={PROTOTYPE_FEATURES.regenerate ? (
                                     <AIChatMessageFooter
                                       leadingActions={
                                         <Button variant="text" size="small" startIcon={<ReloadIcon size="md" />}>
@@ -2132,30 +2153,31 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
                                         </Button>
                                       }
                                     />
-                                  }
+                                  ) : undefined}
                                 >
                                   {demoMode && msg.demoStep !== undefined && activeDemoSteps[msg.demoStep] && activeDemoSteps[msg.demoStep].reasoning.length > 0 && (
                                     <DemoReasoning steps={activeDemoSteps[msg.demoStep].reasoning} intro={activeDemoSteps[msg.demoStep].reasoningIntro} activeIndex={null} />
                                   )}
                                   <MessageReasoning msg={msg} />
                                   {msg.richContent
-                                    ? <RichAIMessageContent blocks={msg.richContent} sources={msg.sources} messageId={msg.id} bodyFontSize={demoMode ? "14px" : undefined} />
+                                    ? <AnswerBlocks msg={msg} bodyFontSize={demoMode ? "14px" : undefined} />
                                     : /\[\d+\]/.test(msg.content) && msg.sources
                                       ? <RichAIMessageContent blocks={[{ type: "p", spans: parseCiteText(msg.content) }]} sources={msg.sources} messageId={msg.id} />
                                       : <AIChatMessageTextBlock>{msg.content}</AIChatMessageTextBlock>
                                   }
-                                  <WebSearchOfferCard msg={msg} />
                                   {demoMode && msg.demoStep !== undefined && activeDemoSteps[msg.demoStep]?.action === "share" && (
                                     <DemoShareCard />
                                   )}
                                   {msg.sources && msg.sources.length > 0 && (
                                     <SourcesBlock sources={msg.sources} messageId={msg.id} />
                                   )}
+                                  <WebSearchOfferCard msg={msg} />
+                                  <OfferContinuation msg={msg} bodyFontSize={demoMode ? "14px" : undefined} />
                                 </AIChatAIMessage>
                               )}
                             </Fragment>
                           ))}
-                          {isGenerating && (
+                          {isGenerating && !(continuingOfferId && !separateOfferFlow(processView)) && (
                             <AIChatAIMessage
                               header={
                                 <AIChatMessageHeader
@@ -2238,7 +2260,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
           {projectFilesPanelOpen && activeProjectId !== null && (
             <ProjectFilesPanel onClose={() => setProjectFilesPanelOpen(false)} />
           )}
-          {demoMode && <DemoRail />}
+          {demoMode && PROTOTYPE_FEATURES.presentationNotes && <DemoRail />}
         </Box>
       </Box>
     </Box>
@@ -2302,7 +2324,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
 
     {/* ── / slash (expert skills) dropdown ── */}
     <Popper
-      open={slashMenuOpen && Boolean(composerAnchor) && (filteredSkills.length > 0)}
+      open={COMPOSER_FEATURES.skillsTool && slashMenuOpen && Boolean(composerAnchor) && (filteredSkills.length > 0)}
       anchorEl={composerAnchor}
       placement="top"
       modifiers={[
@@ -2368,7 +2390,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
       MenuListProps={{ sx: { py: "4px" } }}
     >
       {/* Search only in (hidden on the admin side: web search prototype) */}
-      {audience !== "admin" && (
+      {audience !== "admin" && COMPOSER_FEATURES.searchScopeTool && (
       <MenuItem
         onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setSearchScopeAnchor(el); setExpertSkillsAnchor(null); setAgentReportingAnchor(null); }, 560); }}
         onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -2381,6 +2403,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
       )}
 
       {/* Select a skill */}
+      {COMPOSER_FEATURES.skillsTool && (
       <MenuItem
         onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setExpertSkillsAnchor(el); setAgentReportingAnchor(null); setSearchScopeAnchor(null); }, 560); }}
         onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -2390,8 +2413,10 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
         Select a skill
         <ChevronRightIcon sx={{ fontSize: 20, color: "inherit", flexShrink: 0 }} />
       </MenuItem>
+      )}
 
       {/* Generate insights */}
+      {COMPOSER_FEATURES.insightsTool && (
       <MenuItem
         onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setAgentReportingAnchor(el); setExpertSkillsAnchor(null); setSearchScopeAnchor(null); }, 560); }}
         onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -2401,8 +2426,10 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
         Generate insights
         <ChevronRightIcon sx={{ fontSize: 20, color: "inherit", flexShrink: 0 }} />
       </MenuItem>
+      )}
 
-      {/* Search the web (toggle) */}
+      {/* Search the web (toggle) — hidden when the admin has turned web search off */}
+      {orgWebSearchEnabled && COMPOSER_FEATURES.webSearchEntry === "menu" && (
       <Box
         onMouseEnter={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); setExpertSkillsAnchor(null); setAgentReportingAnchor(null); setSearchScopeAnchor(null); }}
         onClick={(e) => { e.stopPropagation(); toggleWebSearch(); }}
@@ -2417,6 +2444,7 @@ export default function SmartAssistOverlay({ open, onClose, onCollapse, bookTitl
           onClick={(e) => e.stopPropagation()}
         />
       </Box>
+      )}
     </Menu>
 
     {/* ── Search only in submenu ── */}

@@ -63,14 +63,16 @@ import { type ChatThread, STATIC_CHAT_THREADS } from "../data/hybrid-search.cons
 import RichAIMessageContent, { parseCiteText } from "./RichAIMessageContent.js";
 import SourcesBlock from "./SourcesBlock.js";
 import WebSearchComposerChip from "./webSearch/WebSearchComposerChip.js";
-import { MessageReasoning, PendingReasoning, WebSearchOfferCard } from "./webSearch/WebSearchMessageParts.js";
+import WebSearchToggleButton from "./webSearch/WebSearchToggleButton.js";
+import { COMPOSER_FEATURES, PROTOTYPE_FEATURES, hasOtherTools } from "../config/composerFeatures.js";
+import { AnswerBlocks, MessageReasoning, OfferContinuation, PendingReasoning, WebSearchOfferCard } from "./webSearch/WebSearchMessageParts.js";
 import SuggestionChips from "./SuggestionChips.js";
 import AIMoreMenu from "./AIMoreMenu.js";
 import GiveFeedbackDialog, { FEEDBACK_FEATURES } from "./GiveFeedbackDialog.js";
 import SourceFeedbackBanner from "./webSearch/SourceFeedbackBanner.js";
 import ChatThreadItem from "./ChatThreadItem.js";
 import DeleteAllChatsMenu from "./DeleteAllChatsMenu.js";
-import { useSmartAssist } from "../context/SmartAssistContext.js";
+import { composerPlaceholderFor, useSmartAssist, separateOfferFlow } from "../context/SmartAssistContext.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -242,9 +244,12 @@ export default function SmartAssistSidenav({
     setSelectedInsight,
     setAudience,
     webSearchEnabled,
+    orgWebSearchEnabled,
     turnOnWebSearch,
     turnOffWebSearch,
     reasoningPending,
+    processView,
+    continuingOfferId,
     demoMode,
     wsDemoMode,
     activeDemoSteps,
@@ -306,7 +311,7 @@ export default function SmartAssistSidenav({
   const [agentReportingAnchor, setAgentReportingAnchor] = useState<HTMLElement | null>(null);
   const [searchScopeAnchor, setSearchScopeAnchor] = useState<HTMLElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
-  const [searchScope, setSearchScope] = useState<"books" | "resource" | "dataroom" | "tasks" | "decisions" | "questionnaires" | "book" | null>(inBook ? "book" : null);
+  const [searchScope, setSearchScope] = useState<"books" | "resource" | "dataroom" | "tasks" | "decisions" | "questionnaires" | "book" | null>(inBook && COMPOSER_FEATURES.bookScope ? "book" : null);
   const [activeExpertSkill, setActiveExpertSkill] = useState<string | null>(null);
   const [activeAgentMode, setActiveAgentMode] = useState<string | null>(null);
   const [deepResearchActive, setDeepResearchActive] = useState(false);
@@ -316,9 +321,14 @@ export default function SmartAssistSidenav({
   // admin-side only. The director view keeps its original local switch.
   const webShared = (audience === "admin" && !demoMode) || wsDemoMode;
   const [localWebOn, setLocalWebOn] = useState(false);
-  const webOn = webShared ? webSearchEnabled : localWebOn;
+  const webOn = orgWebSearchEnabled && (webShared ? webSearchEnabled : localWebOn);
   const toggleWebSearch = () => {
-    if (!webShared) { setLocalWebOn((v) => !v); return; }
+    if (!webShared) {
+      if (localWebOn) { setLocalWebOn(false); return; }
+      closeToolsMenus();
+      turnOnWebSearch(() => setLocalWebOn(true), { localOnly: true });
+      return;
+    }
     if (webSearchEnabled) { turnOffWebSearch(); return; }
     closeToolsMenus();
     turnOnWebSearch();
@@ -329,7 +339,7 @@ export default function SmartAssistSidenav({
   const searchScopeLabel = searchScope === "book" ? (currentBookTitle ?? "This book") : searchScope === "resource" ? "Resource center" : searchScope === "dataroom" ? "Data room" : searchScope === "tasks" ? "Tasks" : searchScope === "decisions" ? "Decision hub" : searchScope === "questionnaires" ? "Questionnaires" : searchScope === "books" ? "Current & archived books" : "";
   const activeToolsItem = searchScopeAnchor ? "scope" : expertSkillsAnchor ? "expert" : agentReportingAnchor ? "agent" : null;
 
-  const scopedPlaceholder = "Ask anything about your board materials";
+  const scopedPlaceholder = composerPlaceholderFor(searchScope === "book", webOn);
 
   // Extended thinking phase animation
   const THINKING_PHASES = ["Searching documents", "Analyzing context", "Composing response"];
@@ -667,7 +677,7 @@ export default function SmartAssistSidenav({
                   {chatTimestamp && threadSplitIndex !== null && threadSplitIndex >= 0 && index === threadSplitIndex && (
                     <AIChatTimestamp time={chatTimestamp} />
                   )}
-                  {msg.role === "user" ? (
+                  {(msg.offerChoiceFor || msg.continuesOffer) && !separateOfferFlow(processView) ? null : msg.role === "user" ? (
                     <AIChatUserMessage
                       alignment="end"
                       message={msg.content}
@@ -703,7 +713,7 @@ export default function SmartAssistSidenav({
                           avatar={<AIChatMessageAvatar uniqueId="smart-assist" imageUrl={smartAssistAvatarUrl} avatarProps={{ sx: { borderRadius: "8px", backgroundColor: "transparent", border: "none", boxShadow: "none" } }} />}
                         />
                       }
-                      footer={
+                      footer={PROTOTYPE_FEATURES.regenerate ? (
                         <AIChatMessageFooter
                           leadingActions={
                             <Button variant="text" size="small" startIcon={<ReloadIcon size="md" />}>
@@ -711,24 +721,25 @@ export default function SmartAssistSidenav({
                             </Button>
                           }
                         />
-                      }
+                      ) : undefined}
                     >
                       <MessageReasoning msg={msg} />
                       {msg.richContent
-                        ? <RichAIMessageContent blocks={msg.richContent} sources={msg.sources} messageId={msg.id} />
+                        ? <AnswerBlocks msg={msg} />
                         : /\[\d+\]/.test(msg.content) && msg.sources
                           ? <RichAIMessageContent blocks={[{ type: "p", spans: parseCiteText(msg.content) }]} sources={msg.sources} messageId={msg.id} />
                           : <AIChatMessageTextBlock>{msg.content}</AIChatMessageTextBlock>
                       }
-                      <WebSearchOfferCard msg={msg} />
                       {msg.sources && msg.sources.length > 0 && (
                         <SourcesBlock sources={msg.sources} messageId={msg.id} />
                       )}
+                      <WebSearchOfferCard msg={msg} />
+                      <OfferContinuation msg={msg} />
                     </AIChatAIMessage>
                   )}
                 </Fragment>
               ))}
-              {isGenerating && (
+              {isGenerating && !(continuingOfferId && !separateOfferFlow(processView)) && (
                 <AIChatAIMessage
                   header={
                     <AIChatMessageHeader
@@ -1185,6 +1196,7 @@ export default function SmartAssistSidenav({
           {/* Leading: attach + tools + sources */}
           <Stack direction="row" alignItems="center" gap="2px">
             <input type="file" ref={attachmentInputRef} style={{ display: "none" }} />
+            {COMPOSER_FEATURES.attachFile && (
             <Tooltip title="Attach file">
               <IconButton
                 size="small"
@@ -1194,6 +1206,11 @@ export default function SmartAssistSidenav({
                 <UploadFileIcon />
               </IconButton>
             </Tooltip>
+            )}
+            {COMPOSER_FEATURES.webSearchEntry === "direct" && orgWebSearchEnabled && (
+              <WebSearchToggleButton enabled={webOn} onToggle={toggleWebSearch} />
+            )}
+            {(COMPOSER_FEATURES.webSearchEntry === "menu" ? orgWebSearchEnabled || hasOtherTools : hasOtherTools) && (
             <Tooltip title="Tools">
               <IconButton
                 size="small"
@@ -1204,14 +1221,15 @@ export default function SmartAssistSidenav({
                 <ToolsSliderIcon />
               </IconButton>
             </Tooltip>
-            <WebSearchComposerChip enabled={webOn} onTurnOff={() => (webShared ? turnOffWebSearch() : setLocalWebOn(false))} />
+            )}
+            {COMPOSER_FEATURES.webSearchEntry === "menu" && <WebSearchComposerChip enabled={webOn} onTurnOff={() => (webShared ? turnOffWebSearch() : setLocalWebOn(false))} />}
             {searchScope !== null && (
               <Chip
                 variant="outlined"
                 size="small"
                 icon={<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M15.8894 16.6474L10.9263 11.6843C10.5096 12.0005 10.0527 12.2454 9.55559 12.4191C9.05848 12.5927 8.54553 12.6795 8.01674 12.6795C6.71694 12.6795 5.61196 12.2245 4.7018 11.3146C3.79163 10.4047 3.33655 9.30026 3.33655 8.00133C3.33655 6.70238 3.79151 5.59751 4.70142 4.68672C5.61134 3.77595 6.71577 3.32056 8.01471 3.32056C9.31365 3.32056 10.4185 3.77564 11.3293 4.68581C12.2401 5.59597 12.6955 6.70095 12.6955 8.00074C12.6955 8.54556 12.606 9.06653 12.427 9.56364C12.2481 10.0608 12.0058 10.5096 11.7003 10.9103L16.6634 15.8734L15.8894 16.6474ZM8.01601 11.5962C9.02028 11.5962 9.87071 11.2479 10.5673 10.5513C11.2639 9.85472 11.6122 9.00429 11.6122 8.00002C11.6122 6.99574 11.2639 6.14531 10.5673 5.44872C9.87071 4.75214 9.02028 4.40385 8.01601 4.40385C7.01173 4.40385 6.1613 4.75214 5.46471 5.44872C4.76815 6.14531 4.41986 6.99574 4.41986 8.00002C4.41986 9.00429 4.76815 9.85472 5.46471 10.5513C6.1613 11.2479 7.01173 11.5962 8.01601 11.5962Z" fill="currentColor"/></svg>}
                 label={searchScopeLabel}
-                onDelete={() => setSearchScope(inBook ? "book" : null)}
+                onDelete={() => setSearchScope(searchScope === "book" || !inBook || !COMPOSER_FEATURES.bookScope ? null : "book")}
                 sx={{ alignSelf: "center", height: 24, borderRadius: "9999px", borderColor: "#888B9A", fontSize: "12px", fontWeight: 400, lineHeight: "16px", color: color.type.default.value, "& .MuiChip-icon": { color: color.type.default.value, width: 16, height: 16, ml: "6px", flexShrink: 0 } }}
               />
             )}
@@ -1245,11 +1263,13 @@ export default function SmartAssistSidenav({
           </Stack>
           {/* Trailing: extended thinking + voice + submit */}
           <Stack direction="row" alignItems="center" gap="4px">
+            {COMPOSER_FEATURES.voiceInput && (
             <Tooltip title="Voice input" placement="top">
               <IconButton size="small" sx={{ width: 32, height: 32, p: "4px", borderRadius: "8px", color: color.type.default.value }}>
                 <ChatMicrophoneIcon />
               </IconButton>
             </Tooltip>
+            )}
             <IconButton
               size="small"
               onClick={() => { if (prompt.trim()) handleSend(prompt); }}
@@ -1308,7 +1328,7 @@ export default function SmartAssistSidenav({
             MenuListProps={{ sx: { py: "4px" } }}
           >
             {/* Search only in (hidden on the admin side: web search prototype) */}
-            {audience !== "admin" && (
+            {audience !== "admin" && COMPOSER_FEATURES.searchScopeTool && (
             <MenuItem
               onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setSearchScopeAnchor(el); setExpertSkillsAnchor(null); setAgentReportingAnchor(null); }, 560); }}
               onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -1321,6 +1341,7 @@ export default function SmartAssistSidenav({
             )}
 
             {/* Select a skill */}
+            {COMPOSER_FEATURES.skillsTool && (
             <MenuItem
               onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setExpertSkillsAnchor(el); setAgentReportingAnchor(null); setSearchScopeAnchor(null); }, 560); }}
               onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -1330,8 +1351,10 @@ export default function SmartAssistSidenav({
               Select a skill
               <svg viewBox="0 0 24 24" style={{ width: 20, height: 20, flexShrink: 0 }}><path d="M13.9463 12.0003L8.35059 6.40466L9.4089 5.34636L15.5089 11.4003L15.063 11.9462L9.4089 18.654L8.35059 17.5957L13.9463 12.0003Z" fill="currentColor"/></svg>
             </MenuItem>
+            )}
 
             {/* Generate insights */}
+            {COMPOSER_FEATURES.insightsTool && (
             <MenuItem
               onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setAgentReportingAnchor(el); setExpertSkillsAnchor(null); setSearchScopeAnchor(null); }, 560); }}
               onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -1341,8 +1364,10 @@ export default function SmartAssistSidenav({
               Generate insights
               <svg viewBox="0 0 24 24" style={{ width: 20, height: 20, flexShrink: 0 }}><path d="M13.9463 12.0003L8.35059 6.40466L9.4089 5.34636L15.5089 11.4003L15.063 11.9462L9.4089 18.654L8.35059 17.5957L13.9463 12.0003Z" fill="currentColor"/></svg>
             </MenuItem>
+            )}
 
-            {/* Search the web (toggle) */}
+            {/* Search the web (toggle) — hidden when the admin has turned web search off */}
+            {orgWebSearchEnabled && COMPOSER_FEATURES.webSearchEntry === "menu" && (
             <Box
               onMouseEnter={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); setSearchScopeAnchor(null); setExpertSkillsAnchor(null); setAgentReportingAnchor(null); }}
               onClick={(e) => { e.stopPropagation(); toggleWebSearch(); }}
@@ -1351,6 +1376,7 @@ export default function SmartAssistSidenav({
               <Typography sx={{ fontSize: "14px", color: "#232429", lineHeight: "20px" }}>Search the web</Typography>
               <Switch size="small" checked={webOn} inputProps={{ "aria-label": "Search the web" }} onChange={(e) => { e.stopPropagation(); toggleWebSearch(); }} onClick={(e) => e.stopPropagation()} />
             </Box>
+            )}
           </Menu>
 
           {/* ── Search only in submenu ── */}

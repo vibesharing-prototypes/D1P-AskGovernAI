@@ -23,7 +23,7 @@ import LanguageIcon from "@diligentcorp/atlas-react-bundle/icons/Language";
 
 const POINTS = [
   "Your board materials, conversations and confidential details stay in Diligent.",
-  "Powered by Amazon Web Services (Amazon Bedrock AgentCore web search) — results come from the public web.",
+  "Powered by Amazon Web Services (Amazon Bedrock AgentCore web search). Results come only from a curated set of reputable public sources, such as filings, regulators and trusted news.",
   "Web sources are marked separately, you can check them in each response's reasoning steps.",
   "Pages needing sign-in or a subscription aren't available.",
   "Web content isn't verified by Diligent and may contain inaccuracies.",
@@ -55,7 +55,7 @@ export default function WebSearchDisclosureDialog({
     >
       <DialogTitle component="div">
         <h2 id="web-search-disclosure-title">Search the web</h2>
-        <p>Ask GovernAI can search public websites when your board materials don't have the answer.</p>
+        <p>Ask GovernAI can search reputable public sources when your board materials don't have the answer.</p>
         <IconButton aria-label="Close" onClick={closeWithCancel} color="inherit" size="small">
           <CloseIcon />
         </IconButton>

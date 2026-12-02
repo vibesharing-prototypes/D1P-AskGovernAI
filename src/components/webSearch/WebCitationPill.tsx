@@ -1,86 +1,18 @@
-import { useState } from "react";
-import { Box, Button, Stack, Tooltip, Typography, useTheme } from "@mui/material";
+import { Box, useTheme } from "@mui/material";
 import ExternalLinkIcon from "@diligentcorp/atlas-react-bundle/icons/ExternalLink";
-import CopyIcon from "@diligentcorp/atlas-react-bundle/icons/Copy";
 import type { Source } from "../../data/mockData.js";
-import LanguageIcon from "@diligentcorp/atlas-react-bundle/icons/Language";
+import { SourceTooltip } from "../sources/SourceTooltip.js";
 
 // Inline web citation. Unlike board-material citations (numbered badge → preview
-// panel), a web citation shows the site name with an external-link mark and opens
-// the page in a new browser tab. Hover or focus shows a card with the page title,
-// site, date and excerpt, plus Open in new tab and Copy link.
-
-function WebCitationCard({ source }: { source: Source }) {
-  const { tokens: { semantic: { color } } } = useTheme();
-  const [copied, setCopied] = useState(false);
-
-  const copyLink = () => {
-    if (!source.url) return;
-    navigator.clipboard?.writeText(source.url).then(() => setCopied(true)).catch(() => setCopied(false));
-  };
-
-  return (
-    <Stack gap="6px" sx={{ p: "4px", width: "280px" }}>
-      <Stack direction="row" alignItems="center" gap="6px" sx={{ color: color.type.muted.value }}>
-        <LanguageIcon size="md" />
-        <Typography sx={{ fontSize: "12px", lineHeight: "16px", color: color.type.muted.value }}>
-          {source.site}
-          {source.published ? ` · ${source.published}` : ""}
-        </Typography>
-      </Stack>
-      <Typography sx={{ fontSize: "13px", lineHeight: "18px", fontWeight: 600, color: color.type.default.value }}>
-        {source.title}
-      </Typography>
-      {source.snippet && (
-        <Typography sx={{ fontSize: "13px", lineHeight: "18px", color: color.type.muted.value }}>
-          {source.snippet}
-        </Typography>
-      )}
-      <Stack direction="row" gap="4px" sx={{ mt: "2px", ml: "-6px" }}>
-        <Button
-          variant="text"
-          size="small"
-          component="a"
-          href={source.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<ExternalLinkIcon size="md" />}
-          aria-label={`Open ${source.site} in a new tab`}
-        >
-          Open in new tab
-        </Button>
-        <Button variant="text" size="small" startIcon={<CopyIcon size="md" />} onClick={copyLink}>
-          {copied ? "Link copied" : "Copy link"}
-        </Button>
-      </Stack>
-    </Stack>
-  );
-}
+// panel), a web citation shows the domain only (never the page title) with an
+// external-link mark and opens the page in a new browser tab. Hover or focus shows
+// the source-type tooltip (SourceTooltip). The chip itself stays the keyboard link.
 
 export default function WebCitationPill({ source }: { source: Source }) {
   const { tokens: { semantic: { color } } } = useTheme();
 
   return (
-    <Tooltip
-      title={<WebCitationCard source={source} />}
-      placement="top"
-      enterDelay={300}
-      leaveDelay={150}
-      componentsProps={{
-        tooltip: {
-          sx: {
-            backgroundColor: color.surface.default.value,
-            color: color.type.default.value,
-            borderRadius: "8px",
-            boxShadow: "0 4px 16px rgba(0,0,0,0.12)",
-            border: `1px solid ${color.ui.divider.default.value}`,
-            px: "12px",
-            py: "10px",
-            maxWidth: "none",
-          },
-        },
-      }}
-    >
+    <SourceTooltip source={source}>
       <Box
         component="a"
         href={source.url}
@@ -115,6 +47,6 @@ export default function WebCitationPill({ source }: { source: Source }) {
         {source.site}
         <ExternalLinkIcon size="md" />
       </Box>
-    </Tooltip>
+    </SourceTooltip>
   );
 }

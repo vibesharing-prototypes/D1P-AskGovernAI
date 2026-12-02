@@ -8,6 +8,7 @@ import ResourceCenterIcon from "@diligentcorp/atlas-react-bundle/icons/ResourceC
 import LanguageIcon from "@diligentcorp/atlas-react-bundle/icons/Language";
 import type { Source } from "../data/mockData.js";
 import { useCitationPreview } from "../context/CitationPreviewContext.js";
+import { SourceTooltip, SourceTypeIcon } from "./sources/SourceTooltip.js";
 
 const MAX_VISIBLE = 3;
 // Module-tagged sources (AGAI integration use cases demo) show four chips before "+ N"
@@ -48,9 +49,15 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
   const { openCitation, activeChipId } = useCitationPreview();
   const [expanded, setExpanded] = useState(false);
 
-  const deduped = dedupeByDocument(sources);
-  const hasModules = deduped.some((s) => s.module);
-  const limit = hasModules ? MAX_VISIBLE_MODULE : MAX_VISIBLE;
+  const dedupedAll = dedupeByDocument(sources);
+  const hasModules = dedupedAll.some((s) => s.module);
+  const hasWeb = dedupedAll.some((s) => s.module === "Web");
+  // Answers with web sources show one "Sources" section: board materials first,
+  // then web sources (original order kept within each group), collapsed after 3 chips.
+  const deduped = hasWeb
+    ? [...dedupedAll.filter((s) => s.module !== "Web"), ...dedupedAll.filter((s) => s.module === "Web")]
+    : dedupedAll;
+  const limit = hasWeb ? MAX_VISIBLE : hasModules ? MAX_VISIBLE_MODULE : MAX_VISIBLE;
   const visible = expanded ? deduped : deduped.slice(0, limit);
   const overflow = deduped.length - limit;
 
@@ -74,9 +81,16 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
     const opensDocument = !isWeb && (!s.module || Boolean(s.documentId));
     const opensInNewTab = Boolean(s.module) && !s.documentId && Boolean(s.deepLink);
     const mod = s.module ? SOURCE_MODULES[s.module] : null;
+    // Web, Books and Resource Center sources get the source-type tooltip.
+    const hasTypeTooltip = s.module === "Web" || s.module === "Books" || s.module === "Resource Center";
+    // In web search answers their chips lead with the type icon (globe, news, PDF, book, document).
+    const typeIcon = hasWeb && hasTypeTooltip ? <SourceTypeIcon source={s} /> : null;
     // Web chips lead with the site so the origin is readable before selecting.
     const lead = isWeb ? (s.site ?? mod?.label) : mod?.label;
     const data = s.chipData ?? s.title;
+    // In answers with web sources, board-material chips show the book icon and the
+    // book name only — no "Books /" prefix (the icon already says it's a book).
+    const showLead = !(hasWeb && (s.module === "Books" || s.module === "Resource Center"));
     const webLinkProps = isWeb
       ? {
           component: "a" as const,
@@ -86,13 +100,19 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
           "aria-label": `${s.site}: ${s.title}. Opens in a new tab.`,
         }
       : {};
-    return (
+    const chip = (
       <Chip
         key={chipKey}
         {...webLinkProps}
-        icon={mod ? <mod.Icon /> : undefined}
+        icon={typeIcon ?? (mod ? <mod.Icon /> : undefined)}
         label={
-          mod ? (
+          // Web chips show the domain only, never the page title; the title, date and
+          // excerpt are in the hover card (same card as the inline web citation).
+          isWeb ? (
+            s.site ?? lead
+          ) : mod && !showLead ? (
+            data
+          ) : mod ? (
             <>
               <Box component="span" sx={{ fontWeight: 600 }}>{lead}</Box>
               {` / ${data}`}
@@ -101,7 +121,7 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
             s.title
           )
         }
-        title={mod ? `${lead} / ${isWeb ? s.title : data}` : undefined}
+        title={isWeb || hasTypeTooltip ? undefined : mod ? (showLead ? `${lead} / ${data}` : data) : undefined}
         size="small"
         variant="outlined"
         clickable={isWeb || opensDocument || opensInNewTab}
@@ -130,6 +150,17 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
         }}
       />
     );
+    return hasTypeTooltip ? (
+      <SourceTooltip
+        key={chipKey}
+        source={s}
+        onOpen={opensDocument ? () => openCitation(s, chipId, 1) : undefined}
+      >
+        {chip}
+      </SourceTooltip>
+    ) : (
+      chip
+    );
   };
 
   const headingSx = {
@@ -140,29 +171,9 @@ export default function SourcesBlock({ sources, messageId }: { sources: Source[]
     mb: "6px",
   };
 
-  // Answers that mix board materials and the web group the sources by origin,
-  // so it is clear which facts came from outside Diligent.
-  const webSources = deduped.filter((s) => s.module === "Web");
-  if (webSources.length > 0) {
-    const boardSources = deduped.filter((s) => s.module !== "Web");
-    const groups = [
-      { heading: "From your board materials", items: boardSources },
-      { heading: "From the web", items: webSources },
-    ].filter((g) => g.items.length > 0);
-    return (
-      <Box sx={{ mt: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        {groups.map((g) => (
-          <Box key={g.heading}>
-            <Typography sx={headingSx}>{g.heading}</Typography>
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>{g.items.map(renderChip)}</Box>
-          </Box>
-        ))}
-      </Box>
-    );
-  }
-
   return (
-    // Sources sit 16px below the AI output on module-tagged (AGAI integration use cases demo) answers.
+    // Sources sit 16px below the AI output on module-tagged (AGAI integration use cases demo,
+    // including web) answers.
     <Box sx={{ mt: hasModules ? "16px" : "8px" }}>
       <Typography sx={headingSx}>
         Sources

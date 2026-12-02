@@ -19,6 +19,8 @@ import {
   UploadFileIcon,
 } from "./SmartAssistOverlay.js";
 import { useSmartAssist } from "../context/SmartAssistContext.js";
+import WebSearchToggleButton from "./webSearch/WebSearchToggleButton.js";
+import { COMPOSER_FEATURES, hasOtherTools } from "../config/composerFeatures.js";
 
 // ─── Tools menu data — same catalog as the overlay/panel Tools menus ──────────
 const EXPERT_SKILLS: { id: string; label: string; desc: string; slash: string; Icon: React.ElementType }[] = [
@@ -59,6 +61,7 @@ export default function DirectorHomeSearch() {
     setPrompt,
     cycleComposerPrompt,
     webSearchEnabled,
+    orgWebSearchEnabled,
     turnOnWebSearch,
     turnOffWebSearch,
   } = useSmartAssist();
@@ -251,11 +254,17 @@ export default function DirectorHomeSearch() {
               isUploadAvailable={false}
               leadingActions={
                 <>
+                  {COMPOSER_FEATURES.attachFile && (
                   <Tooltip title="Attach file">
                     <IconButton size="small" sx={{ width: 32, height: 32, p: "4px", borderRadius: "12px", color: "#232429" }}>
                       <UploadFileIcon />
                     </IconButton>
                   </Tooltip>
+                  )}
+                  {COMPOSER_FEATURES.webSearchEntry === "direct" && orgWebSearchEnabled && (
+                    <WebSearchToggleButton enabled={webSearchEnabled} onToggle={() => (webSearchEnabled ? turnOffWebSearch() : turnOnWebSearch())} />
+                  )}
+                  {(COMPOSER_FEATURES.webSearchEntry === "menu" ? orgWebSearchEnabled || hasOtherTools : hasOtherTools) && (
                   <Box sx={{ display: "inline-flex", alignSelf: "center" }}>
                     <Button
                       variant="text"
@@ -269,6 +278,7 @@ export default function DirectorHomeSearch() {
                       Tools
                     </Button>
                   </Box>
+                  )}
                   {activeExpertSkillData && (
                     <Chip
                       variant="outlined"
@@ -291,11 +301,13 @@ export default function DirectorHomeSearch() {
               }
               trailingActions={
                 <>
+                  {COMPOSER_FEATURES.voiceInput && (
                   <Tooltip title="Voice input" placement="top">
                     <IconButton size="small" sx={{ width: 32, height: 32, p: "4px", borderRadius: "8px", color: "#232429" }}>
                       <ChatMicrophoneIcon />
                     </IconButton>
                   </Tooltip>
+                  )}
                 </>
               }
               sx={{
@@ -332,6 +344,7 @@ export default function DirectorHomeSearch() {
           MenuListProps={{ sx: { py: "4px" } }}
         >
           {/* Select a skill */}
+          {COMPOSER_FEATURES.skillsTool && (
           <MenuItem
             onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setExpertSkillsAnchor(el); setAgentReportingAnchor(null); }, 560); }}
             onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -341,8 +354,10 @@ export default function DirectorHomeSearch() {
             Select a skill
             <svg viewBox="0 0 24 24" style={{ width: 20, height: 20, flexShrink: 0 }}><path d="M13.9463 12.0003L8.35059 6.40466L9.4089 5.34636L15.5089 11.4003L15.063 11.9462L9.4089 18.654L8.35059 17.5957L13.9463 12.0003Z" fill="currentColor"/></svg>
           </MenuItem>
+          )}
 
           {/* Generate insights */}
+          {COMPOSER_FEATURES.insightsTool && (
           <MenuItem
             onMouseEnter={(e) => { const el = e.currentTarget; if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); submenuDelayRef.current = setTimeout(() => { setAgentReportingAnchor(el); setExpertSkillsAnchor(null); }, 560); }}
             onMouseLeave={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); }}
@@ -352,8 +367,10 @@ export default function DirectorHomeSearch() {
             Generate insights
             <svg viewBox="0 0 24 24" style={{ width: 20, height: 20, flexShrink: 0 }}><path d="M13.9463 12.0003L8.35059 6.40466L9.4089 5.34636L15.5089 11.4003L15.063 11.9462L9.4089 18.654L8.35059 17.5957L13.9463 12.0003Z" fill="currentColor"/></svg>
           </MenuItem>
+          )}
 
-          {/* Search the web (toggle) */}
+          {/* Search the web (toggle) — hidden when the admin has turned web search off */}
+          {orgWebSearchEnabled && COMPOSER_FEATURES.webSearchEntry === "menu" && (
           <Box
             onMouseEnter={() => { if (submenuDelayRef.current) clearTimeout(submenuDelayRef.current); setExpertSkillsAnchor(null); setAgentReportingAnchor(null); }}
             onClick={(e) => { e.stopPropagation(); webSearchEnabled ? turnOffWebSearch() : turnOnWebSearch(); }}
@@ -368,6 +385,7 @@ export default function DirectorHomeSearch() {
               onClick={(e) => e.stopPropagation()}
             />
           </Box>
+          )}
         </Menu>
 
         {/* ── Select a skill submenu ── */}

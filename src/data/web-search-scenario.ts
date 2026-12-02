@@ -14,14 +14,23 @@
 import type { Source } from "./mockData.js";
 import type { RichBlock } from "./hybrid-search.constants.js";
 
-/** One reasoning step. Web steps carry the exact search terms and pages read. */
+/** Atlas tool types (AI tool calling). A step with a tool is an action, shown
+ *  in the "N tool calls" group; a step without one is a thinking step, shown in
+ *  the AI content reasoning block. */
+export type ToolKind = "web_search" | "web_fetch" | "file_read";
+
+/** One step of the AI's work. Web steps carry the exact search terms and pages read. */
 export interface ReasoningStepData {
   /** Short, sentence-case name of what the AI did. */
   title: string;
+  /** Set when the step is a tool call rather than thinking. */
+  tool?: ToolKind;
   /** What it looked at and what it found. */
   text?: string;
   /** Exact search terms sent to the web, verbatim. */
   queries?: string[];
+  /** One general description of what was searched (V5 shows this instead of every query). */
+  searchSummary?: string;
   /** Web pages read for the answer. */
   pages?: { site: string; title: string }[];
   /** Short note shown after the details (skipped pages, limits). */
@@ -51,6 +60,7 @@ const IR_SOURCE = (index: number, page: 3 | 4): Source => ({
   targetPage: page,
   module: "Books",
   chipData: "Incident Response Framework",
+  meetingDate: "Dec 10, 2025",
 });
 
 // ─── Web sources (sec.gov) ────────────────────────────────────────────────────
@@ -59,6 +69,7 @@ const SEC_FACT_SHEET: Source = {
   index: 3,
   title: "Fact sheet: Public company cybersecurity disclosures; final rules",
   module: "Web",
+  webType: "document",
   site: "sec.gov",
   chipData: "Fact sheet: cybersecurity disclosure rules",
   url: "https://www.sec.gov/files/33-11216-fact-sheet.pdf",
@@ -71,6 +82,7 @@ const SEC_PRESS_RELEASE: Source = {
   index: 4,
   title: "SEC adopts rules on cybersecurity risk management, strategy, governance, and incident disclosure",
   module: "Web",
+  webType: "news",
   site: "sec.gov",
   chipData: "Press release 2023-139",
   url: "https://www.sec.gov/newsroom/press-releases/2023-139",
@@ -83,6 +95,7 @@ const SEC_STAFF_STATEMENT: Source = {
   index: 5,
   title: "Disclosure of cybersecurity incidents determined to be material and other cybersecurity incidents",
   module: "Web",
+  webType: "page",
   site: "sec.gov",
   chipData: "Staff statement, May 2024",
   url: "https://www.sec.gov/newsroom/speeches-statements/gerding-cybersecurity-incidents-05212024",
@@ -96,6 +109,7 @@ const SEC_STAFF_STATEMENT: Source = {
 const BOARD_STEPS: ReasoningStepData[] = [
   {
     title: "Search board books",
+    tool: "file_read",
     text: "Looked in current and archived books for incident response and SEC disclosure. Found the Incident Response Framework the board approved on December 10, 2025.",
   },
   {
@@ -131,6 +145,17 @@ export const WEB_OFFER_CONTENT: RichBlock[] = [
   },
 ];
 
+/** Same answer when the admin has turned web search off: no offer to search. */
+export const WEB_OFFER_CONTENT_NO_WEB: RichBlock[] = [
+  ...WEB_OFFER_CONTENT.slice(0, 2),
+  {
+    type: "p",
+    spans: [
+      "Your board materials don't include what the SEC rules require, such as filing deadlines, so I can't confirm whether the framework meets them.",
+    ],
+  },
+];
+
 // ─── Step 2: web search and the combined answer ───────────────────────────────
 
 const WEB_STEPS: ReasoningStepData[] = [
@@ -140,6 +165,8 @@ const WEB_STEPS: ReasoningStepData[] = [
   },
   {
     title: "Search the web",
+    tool: "web_search",
+    searchSummary: "SEC cybersecurity incident disclosure rules",
     queries: [
       "SEC cybersecurity incident disclosure rule Form 8-K Item 1.05",
       "SEC Regulation S-K Item 106 board oversight cybersecurity",
@@ -148,7 +175,8 @@ const WEB_STEPS: ReasoningStepData[] = [
     note: "Found 9 results.",
   },
   {
-    title: "Read pages",
+    title: "Read web pages",
+    tool: "web_fetch",
     pages: [
       { site: "sec.gov", title: SEC_FACT_SHEET.title },
       { site: "sec.gov", title: SEC_PRESS_RELEASE.title },
@@ -163,13 +191,13 @@ const WEB_STEPS: ReasoningStepData[] = [
 ];
 
 export const WEB_ANSWER_REASONING: ReasoningData = {
-  intro: "I'll search public websites for the SEC's cybersecurity disclosure rules, then compare them with your Incident Response Framework.",
+  intro: "I'll search reputable public sources for the SEC's cybersecurity disclosure rules, then compare them with your Incident Response Framework.",
   steps: WEB_STEPS,
 };
 
 /** Used when web search was already on before the question was sent. */
 export const WEB_DIRECT_REASONING: ReasoningData = {
-  intro: "I'll check your board materials, search public websites for the SEC's cybersecurity disclosure rules, and compare the two.",
+  intro: "I'll check your board materials, search reputable public sources for the SEC's cybersecurity disclosure rules, and compare the two.",
   steps: [BOARD_STEPS[0], ...WEB_STEPS],
 };
 
@@ -233,7 +261,6 @@ export const WEB_ANSWER_CONTENT: RichBlock[] = [
     type: "p",
     spans: ["The SEC sources are from 2023 and 2024. Check with your General Counsel for any later changes."],
   },
-  { type: "p", spans: ["AI-generated content may have inaccuracies."] },
 ];
 
 /** Shown on other admin answers while web search is on but wasn't needed. */

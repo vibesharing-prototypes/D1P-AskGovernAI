@@ -34,6 +34,19 @@ export interface Source {
   published?: string;
   /** Web sources only: short excerpt shown in the citation card. */
   snippet?: string;
+  /** Web sources only: what kind of page this is. Missing means "page". */
+  webType?: "page" | "news" | "document";
+  /** Board book sources only: meeting date shown in the citation tooltip (for example "Nov 12, 2026"). */
+  meetingDate?: string;
+}
+
+export type SourceKind = "page" | "news" | "document" | "book" | "doc";
+
+/** Which citation tooltip and icon a source gets. Non-web sources other than Resource Center count as books. */
+export function sourceKind(s: Source): SourceKind {
+  if (s.module === "Web") return s.webType ?? "page";
+  if (s.module === "Resource Center") return "doc";
+  return "book";
 }
 
 export interface ChatMessage {
@@ -47,10 +60,21 @@ export interface ChatMessage {
   demoStep?: number;
   /** Reasoning kept on the message as an audit trail (web search scenario). */
   reasoning?: import("./web-search-scenario.js").ReasoningData;
-  /** Web search offer card on the message, and what the user chose. */
-  webOffer?: "pending" | "accepted" | "declined";
+  /** Web search offer card on the message, and what the user chose.
+   *  "ignored": the user sent a new message instead of answering, so the card is gone. */
+  webOffer?: "pending" | "accepted" | "declined" | "ignored";
+  /** Set on the user's reply bubble when it's their answer to a web search offer
+   *  (V1: the choice shows as the user's own message, the way Claude does it). */
+  offerChoiceFor?: string;
+  /** Web answer that follows an accepted offer: the offer message's id. V2/V3
+   *  render it inside that message (the answer continues in place). */
+  continuesOffer?: string;
+  /** Acknowledgement that opens a web answer after an accepted offer. Shown in
+   *  V1 only; V2/V3 mark the seam with a "Searched the web." line instead. */
+  offerAck?: string;
   /** Offer card title; defaults to the admin SEC-scenario copy when absent. */
   webOfferTitle?: string;
+  webOfferDescription?: string;
 }
 
 export interface InsightCard {

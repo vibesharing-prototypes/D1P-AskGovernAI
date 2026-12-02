@@ -8,7 +8,7 @@ export default function WebSearchComposerChip({ enabled, onTurnOff }: { enabled:
   if (!enabled) return null;
 
   return (
-    <Tooltip title="Answers can include information from public websites." placement="top">
+    <Tooltip title="Answers can include information from reputable public sources." placement="top">
       <Chip
         variant="outlined"
         size="small"

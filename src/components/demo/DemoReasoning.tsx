@@ -16,6 +16,8 @@ export default function DemoReasoning({
   steps,
   intro,
   activeIndex,
+  completed,
+  initialOpen = false,
 }: {
   /** Demo steps, or any step whose detail is rich content (web search reasoning). */
   steps: (DemoReasoningStep | { title: string; detail: ReactNode })[];
@@ -23,18 +25,23 @@ export default function DemoReasoning({
   intro?: string;
   /** Index of the step in progress, or null once the answer has arrived. */
   activeIndex: number | null;
+  /** While the AI is busy elsewhere (a tool call is running), how many steps are
+   *  finished. No step shows as in progress. */
+  completed?: number;
+  /** Open the block when it mounts, even after the answer has arrived. */
+  initialOpen?: boolean;
 }) {
-  const working = activeIndex !== null;
-  const [blockOpen, setBlockOpen] = useState(working);
+  const working = activeIndex !== null || completed !== undefined;
+  const [blockOpen, setBlockOpen] = useState(working || initialOpen);
   const [openStep, setOpenStep] = useState<number | null>(activeIndex);
 
   // The current step is always open; when the answer lands everything collapses.
   useEffect(() => {
     setOpenStep(activeIndex);
-    setBlockOpen(activeIndex !== null);
-  }, [activeIndex]);
+    setBlockOpen(activeIndex !== null || completed !== undefined || initialOpen);
+  }, [activeIndex, completed]);
 
-  const label = `Reasoning (${steps.length} ${steps.length === 1 ? "step" : "steps"})`;
+  const label = steps.length ? `Reasoning (${steps.length} ${steps.length === 1 ? "step" : "steps"})` : "Reasoning";
 
   return (
     <AIChatReasoningBlock
@@ -50,7 +57,7 @@ export default function DemoReasoning({
       }}
     >
       {steps.map((step, i) => {
-        const done = working ? i < activeIndex : true;
+        const done = activeIndex !== null ? i < activeIndex : completed !== undefined ? i < completed : true;
         return (
           <Accordion
             key={step.title + i}
